@@ -314,7 +314,7 @@ NodeRegistry makeBuiltin() {
         d.typeId = "WaterSurface";
         d.displayName = "Water Surface";
         d.category = "Effects";
-        d.description = "Deterministic CPU water effect: replay a centred ripple at Time seconds. Uses Effects water solver; no GPU reflection/refraction.";
+        d.description = "Deterministic CPU water effect. Waveform 0 ripple: replay a centred ripple with the Effects water solver. Waveform 1 ocean: closed-form sum of three sine waves that loops exactly every WavePeriod seconds. No GPU reflection/refraction.";
         d.inputs = {sock("Width", "Width", SocketType::Float, 10.f), sock("Depth", "Depth", SocketType::Float, 10.f),
             sock("Resolution", "Resolution", SocketType::Int, int32_t(33)),
             sock("Speed", "Speed", SocketType::Float, 1.f), sock("Damping", "Damping", SocketType::Float, .5f),
@@ -322,10 +322,51 @@ NodeRegistry makeBuiltin() {
             sock("StartFrame", "Start Frame", SocketType::Float, 0.f),
             sock("PlaybackSpeed", "Playback Speed", SocketType::Float, 1.f),
             sock("Time", "Time", SocketType::Float, 0.f), sock("Radius", "Radius", SocketType::Float, 1.f),
-            sock("Velocity", "Velocity", SocketType::Float, 1.f), sock("Center", "Center", SocketType::Vector3, Vec3{})};
+            sock("Velocity", "Velocity", SocketType::Float, 1.f), sock("Center", "Center", SocketType::Vector3, Vec3{}),
+            sock("Waveform", "Waveform (0 ripple, 1 ocean)", SocketType::Int, int32_t(0)),
+            sock("WaveDirection", "Wave Direction (degrees from +X toward +Z)", SocketType::Float, 0.f),
+            sock("WaveAmplitude", "Wave Amplitude", SocketType::Float, .1f),
+            sock("WaveLength", "Wave Length", SocketType::Float, 4.f),
+            sock("WavePeriod", "Wave Period (seconds, loop length)", SocketType::Float, 4.f)};
         d.outputs = {sock("Geometry", "Geometry", SocketType::Geometry)};
         d.evaluate = [](NodeEvalContext& c) {
             using namespace Phantom::Effects::WaterSurface;
+            if (c.getInt("Waveform") == 1) {
+                // Ocean: closed-form height field. Components 1..3 have period T/n, so the sum repeats exactly every T.
+                const int resolution = c.getInt("Resolution");
+                const int mode = c.getInt("TimeMode");
+                const double start = c.getFloat("StartFrame"), speed = c.getFloat("PlaybackSpeed");
+                const double width = c.getFloat("Width"), depth = c.getFloat("Depth");
+                const double amp = c.getFloat("WaveAmplitude"), length = c.getFloat("WaveLength");
+                const double period = c.getFloat("WavePeriod"), dirDeg = c.getFloat("WaveDirection");
+                if ((mode != 0 && mode != 1) || !std::isfinite(start) || start < 0 || !std::isfinite(speed) || speed <= 0 ||
+                    !std::isfinite(c.eval().frame) || !std::isfinite(c.eval().fps) || c.eval().fps <= 0) {
+                    c.fail(DiagCode::InvalidParameter,"WaterSurface: invalid time mode, start frame, playback speed or frame context"); return;
+                }
+                const double time = mode == 1 ? std::max(0.0,(c.eval().frame-start)/c.eval().fps*speed) : c.getFloat("Time");
+                if (resolution < 3 || resolution > 129 || !std::isfinite(width) || !std::isfinite(depth) || width <= 0 || depth <= 0 ||
+                    !std::isfinite(time) || time < 0 || time > 60 || !std::isfinite(amp) || amp < 0 || amp > 100 ||
+                    !std::isfinite(length) || length < 0.01 || length > 10000 || !std::isfinite(period) || period < 0.05 || period > 60 ||
+                    !std::isfinite(dirDeg)) {
+                    c.fail(DiagCode::InvalidParameter,"WaterSurface: invalid ocean dimensions, wave (amplitude >=0, length 0.01..10000, period 0.05..60), time (0..60) or resolution (3..129)"); return;
+                }
+                Mesh m;
+                if (!check(c,makeGrid(float(width),float(depth),resolution,resolution,c.limits(),m),"WaterSurface")) return;
+                const double kPi = 3.14159265358979323846;
+                const double ampScale[3] = {1.0, 0.5, 0.3}, lenScale[3] = {1.0, 0.55, 0.31}, dirOffset[3] = {0.0, 25.0, -40.0}, phase[3] = {0.0, 1.3, 2.9};
+                for (auto& pos : m.positions) {
+                    double h = 0;
+                    for (int i = 0; i < 3; ++i) {
+                        const double a = (dirDeg + dirOffset[i]) * kPi / 180, k = 2 * kPi / (length * lenScale[i]);
+                        const double omega = 2 * kPi * (i + 1) / period;
+                        h += amp * ampScale[i] * std::sin(k * (std::cos(a) * pos.x + std::sin(a) * pos.z) - omega * time + phase[i]);
+                    }
+                    pos.y = float(h);
+                }
+                m.normals=computeSmoothNormals(m);
+                c.setOutput("Geometry",GeometryPtr(std::make_shared<const Mesh>(std::move(m))));
+                return;
+            }
             const int resolution = c.getInt("Resolution");
             const int mode = c.getInt("TimeMode");
             const double start = c.getFloat("StartFrame"), speed = c.getFloat("PlaybackSpeed");
