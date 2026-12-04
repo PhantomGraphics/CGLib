@@ -2,7 +2,7 @@
 
 Finite horizontal rectangular height field, Vulkan compute updates and a displaced
 grid renderer. This is a visual wave model, not a shallow-water flow solver.
-No Physics dependency or external assets required. Underwater cameras and breaking waves are unsupported.
+No Physics dependency or external assets required. (PhantomStudio's closed-form looping `ocean` waveform lives in the GeometryNode `WaterSurface` node, not in this library.) Underwater cameras and breaking waves are unsupported.
 
 ## Build and demo
 
