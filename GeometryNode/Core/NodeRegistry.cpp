@@ -327,10 +327,26 @@ NodeRegistry makeBuiltin() {
             sock("WaveDirection", "Wave Direction (degrees from +X toward +Z)", SocketType::Float, 0.f),
             sock("WaveAmplitude", "Wave Amplitude", SocketType::Float, .1f),
             sock("WaveLength", "Wave Length", SocketType::Float, 4.f),
-            sock("WavePeriod", "Wave Period (seconds, loop length)", SocketType::Float, 4.f)};
+            sock("WavePeriod", "Wave Period (seconds, loop length)", SocketType::Float, 4.f),
+            // Water material, consumed by the viewport water renderer (the mesh output itself is unaffected).
+            sock("WaterColor", "Water Color (linear RGB)", SocketType::Vector3, Vec3{.02f,.22f,.28f}),
+            sock("WaterAbsorption", "Water Absorption (per-channel depth absorption)", SocketType::Vector3, Vec3{.3f,.12f,.06f}),
+            sock("WaterDistortion", "Refraction Distortion", SocketType::Float, .025f),
+            sock("WaterReflection", "Reflection (0 off, 1 on)", SocketType::Int, int32_t(1)),
+            sock("WaterRefraction", "Refraction (0 off, 1 on)", SocketType::Int, int32_t(1))};
         d.outputs = {sock("Geometry", "Geometry", SocketType::Geometry)};
         d.evaluate = [](NodeEvalContext& c) {
             using namespace Phantom::Effects::WaterSurface;
+            {
+                const Vec3 color = c.getVec3("WaterColor"), absorb = c.getVec3("WaterAbsorption");
+                auto ok = [](const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && v.x >= 0 && v.y >= 0 && v.z >= 0; };
+                const float distortion = c.getFloat("WaterDistortion");
+                const int reflection = c.getInt("WaterReflection"), refraction = c.getInt("WaterRefraction");
+                if (!ok(color) || !ok(absorb) || !std::isfinite(distortion) || distortion < 0 || distortion > 1 ||
+                    (reflection != 0 && reflection != 1) || (refraction != 0 && refraction != 1)) {
+                    c.fail(DiagCode::InvalidParameter,"WaterSurface: invalid water material (color/absorption must be finite and >= 0, distortion 0..1, reflection/refraction 0 or 1)"); return;
+                }
+            }
             if (c.getInt("Waveform") == 1) {
                 // Ocean: closed-form height field. Components 1..3 have period T/n, so the sum repeats exactly every T.
                 const int resolution = c.getInt("Resolution");
