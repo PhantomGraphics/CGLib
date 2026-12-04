@@ -87,4 +87,20 @@ void WaterSurfaceSimulator::recordUpdate(VkCommandBuffer cmd,double elapsed,bool
     }
     barrier(cmd);
 }
+bool WaterSurfaceSimulator::recordUploadHeights(VkCommandBuffer cmd,const float* heights,size_t count) {
+    if(!isValid() || !cmd || !heights || count!=size_t(config_.columns)*config_.rows) return false;
+    for(size_t i=0;i<count;++i) if(!std::isfinite(heights[i])) return false;
+    std::vector<WaterCell> cells(count);
+    for(size_t i=0;i<count;++i) cells[i]={heights[i],0};
+    barrier(cmd);
+    // vkCmdUpdateBuffer copies at record time and is limited to 65536 bytes per call (a multiple of 4).
+    const auto* bytes=reinterpret_cast<const uint8_t*>(cells.data());
+    const VkDeviceSize total=VkDeviceSize(count)*sizeof(WaterCell);
+    for(VkDeviceSize offset=0;offset<total;offset+=65536) {
+        const VkDeviceSize n=std::min<VkDeviceSize>(65536,total-offset);
+        vkCmdUpdateBuffer(cmd,states_[current_].get(),offset,n,bytes+offset);
+    }
+    barrier(cmd);
+    return true;
+}
 }

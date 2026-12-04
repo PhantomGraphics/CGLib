@@ -16,6 +16,9 @@ public:
     bool addImpulse(const WaterImpulse&);
     void requestReset() { reset_ = true; impulses_.clear(); accumulator_ = 0; }
     void recordUpdate(VkCommandBuffer, double elapsed, bool paused = false, bool singleStep = false);
+    // Overwrites the current state with externally evaluated heights (row-major, columns*rows values, zero velocity), for surfaces whose
+    // waves come from a CPU evaluation instead of this solver. Recorded like recordUpdate; false when the count does not match.
+    bool recordUploadHeights(VkCommandBuffer, const float* heights, size_t count);
     VkBuffer buffer() const { return states_[current_].get(); }
     const WaterSurfaceConfig& config() const { return config_; }
     bool isValid() const { return pipeline_.isValid(); }
