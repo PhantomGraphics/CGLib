@@ -17,7 +17,7 @@ struct MediumLight {
     Math::Vector4df positionKind{0}; // xyz position (point/spot); w: 0 directional, 1 point, 2 spot
     Math::Vector4df directionRange{0, 0, -1, 0}; // emitted direction; w: finite range, 0 unlimited
     Math::Vector4df colorIntensity{1};
-    Math::Vector4df cone{.9f, .8f, 0, 0}; // inner/outer cosines
+    Math::Vector4df cone{.9f, .8f, 0, 0}; // inner/outer cosines; z: 1 disables opaque shadows (medium attenuation remains)
 };
 struct MediumTriangle { Math::Vector4df a{0}, b{0}, c{0}; };
 struct MediumRay {

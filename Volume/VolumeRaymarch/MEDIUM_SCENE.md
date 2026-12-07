@@ -32,8 +32,12 @@ and uploads a snapshot and rays, dispatches, and synchronously reads back radian
 transmittance. Call `destroy` before destroying the Vulkan context. It is thread-affine
 with the context and command pool. Results that exceed the primary or shadow step cap
 fail explicitly and return no partial output. The CPU reference exposes that status in
-`MediumSample.status.y`. The synchronous batch is intended for reference validation;
-the Studio render graph and live depth texture are not connected to it yet.
+`MediumSample.status.y`. The synchronous batch is intended for reference validation.
+The live Rendering package uses the same `medium_scene_common.glsl` equations in a
+fullscreen fragment pass, with its actual scene depth and HDR color attachments.
+Its opaque mesh visibility uses a balanced BVH; the compute reference retains the
+simple triangle loop as an independent acceleration reference. Studio UI integration
+is still pending.
 
 Validation targets:
 

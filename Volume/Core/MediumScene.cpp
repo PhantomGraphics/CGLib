@@ -47,8 +47,8 @@ bool blocked(const MediumScene& s,const V3& o,const V3& d,float distance) {
     }
     return false;
 }
-float transmittance(const MediumScene& s,const V3& o,const V3& d,float distance,const MediumMarch& p,bool& cap) {
-    if(blocked(s,o,d,distance))return 0;
+float transmittance(const MediumScene& s,const V3& o,const V3& d,float distance,const MediumMarch& p,bool& cap,bool opaqueShadow) {
+    if(opaqueShadow&&blocked(s,o,d,distance))return 0;
     float start,end;if(!interval(s,o,d,distance,start,end))return 1;
     float tau=0,t=start;
     for(uint32_t i=0;i<p.maxSteps&&t<end;++i) {
@@ -124,7 +124,7 @@ MediumSample MediumScene::integrate(const MediumRay& ray,const MediumMarch& p) c
                     attenuation*=width>0?std::clamp((c-light.cone.y)/width,0.f,1.f):(c>=light.cone.x?1.f:0.f);}
             }
             if(attenuation<=0)continue;
-            float visibility=transmittance(*this,x,toLight,distance,p,cap);
+            float visibility=transmittance(*this,x,toLight,distance,p,cap,light.cone.z==0);
             V3 Li=V3(light.colorIntensity)*(light.colorIntensity.w*attenuation*visibility);
             for(size_t i=0;i<media.size();++i)source+=Li*(sigmas[i]*media[i].optical.z*VolumeScattering::henyeyGreenstein(glm::dot(toLight,d),media[i].optical.w));
         }
