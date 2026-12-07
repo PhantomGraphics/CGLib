@@ -96,11 +96,10 @@ count-limited snapshot stack.
 - Universe CommandLog retains command-source semantics, delta merging,
   entity-name rewriting integration and read-only/script filtering. ConsoleModel
   is the shared viewer log/history; no common command-log contract is established.
-- JobManager remains in CGApp/Common/CommandCore, shared by FluidStudio and
-  PointCloudStudio. It is a generic poll/cancel registry for host-owned conversion,
-  simulation and rendering work, not tied to editing. Moving it into Editor would
-  add thread coordination without a new Editor consumer. Host callbacks must stay
-  alive while jobs are registered; the manager does not own worker threads.
+- The C++ JobManager (formerly CGApp/Common/CommandCore) was deleted on
+  2026-12-07: it had no consumer left once FluidStudio and PointCloudStudio moved
+  their job tables to C# (StudioRuntime JobRecords). Do not move it into Editor
+  without a new native host.
 
 ## Input
 
@@ -119,8 +118,8 @@ to [0,1], and taking the maximum for each arbitrary action name.
 Editor has no GLFW dependency or device backend. Universe owns its gamepad
 polling, `GameAction` vocabulary, input tracking/replay and default keymap in
 `CGApp/Universe`. The former standalone `InputCore` library is removed.
-Legacy `CGApp/Common/CommandCore` input, tokenizer and script headers forward
-to the Editor API; their implementation is compiled only into `EditorCore`.
+The legacy `CGApp/Common/CommandCore` forwarding headers were deleted on 2026-12-07;
+the implementation lives only in `EditorCore`.
 
 Standalone CPU build:
 
