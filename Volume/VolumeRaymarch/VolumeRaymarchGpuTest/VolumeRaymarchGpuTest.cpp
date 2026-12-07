@@ -515,3 +515,97 @@ TEST_F(VolumeRaymarchGpuTest, PbvrOverflowIsReportedNotHidden)
   EXPECT_GT(st.overflowed, 0u);
   EXPECT_LE(st.generated, 4u * 64u);
 }
+
+
+#include "../MediumSceneGpu.h"
+TEST_F(VolumeRaymarchGpuTest, MediumSceneOverlapDepthLightsAndShadowsMatchCpu)
+{
+    MediumSceneGpu batch;
+    ASSERT_TRUE(batch.create(ctx_,loadSPVRepo("shaders/medium_scene.comp.spv")));
+    struct Cleanup {MediumSceneGpu& gpu;VulkanContext& context;~Cleanup(){gpu.destroy(context);}} cleanup{batch,ctx_};
+    ScalarGridDesc desc;desc.nx=desc.ny=desc.nz=4;ScalarGrid3d grid(desc,.4f);
+    MediumScene scene;std::string error;
+    ASSERT_TRUE(scene.add(grid,glm::mat4(1),{1,.4f,.8f,.3f},error))<<error;
+    auto transform=glm::translate(glm::mat4(1),glm::vec3(1,0,0))*glm::rotate(glm::mat4(1),.2f,glm::vec3(0,1,0))*glm::scale(glm::mat4(1),glm::vec3(.8f,1.2f,.9f));
+    ASSERT_TRUE(scene.addShared(0,transform,{1,.7f,.5f,-.2f},error))<<error;
+    MediumLight sun;sun.directionRange={0,0,-1,0};scene.lights.push_back(sun);
+    MediumLight point;point.positionKind={2,2,6,1};point.colorIntensity={1,.5f,.2f,3};scene.lights.push_back(point);
+    MediumLight spot=point;spot.positionKind.w=2;spot.directionRange={0,0,-1,10};scene.lights.push_back(spot);
+    MediumMarch p;p.step=.1f;p.shadowStep=.15f;p.ambient=.1f;
+    std::vector<MediumRay> rays;
+    for(int y=0;y<8;++y)for(int x=0;x<8;++x)rays.push_back({{x*.5f+.1f,y*.5f+.1f,-2,10},{0,0,1,0}});
+    rays.push_back({{2,2,2,1},{1,0,0,0}}); // internal camera
+    rays.push_back({{2,2,-2,1},{0,0,1,0}}); // foreground depth
+    rays.push_back({{2,2,-2,4},{0,0,1,0}}); // interior depth
+    std::vector<MediumSample> gpu;
+    for(int pass=0;pass<3;++pass){
+        if(pass==1)scene.opaque.push_back({{-100,-100,5,0},{100,-100,5,0},{0,100,5,0}});
+        if(pass==2)std::reverse(scene.media.begin(),scene.media.end());
+        ASSERT_TRUE(batch.evaluate(ctx_,pool_,scene,rays,p,gpu,error))<<error;
+        ASSERT_EQ(gpu.size(),rays.size());
+        for(size_t i=0;i<rays.size();++i){auto cpu=scene.integrate(rays[i],p);ASSERT_EQ(cpu.status.y,0);
+            for(int c=0;c<4;++c)EXPECT_NEAR(gpu[i].radianceTransmittance[c],cpu.radianceTransmittance[c],3e-4f)<<"ray "<<i<<" channel "<<c<<" pass "<<pass;}
+    }
+    EXPECT_EQ(gpu[rays.size()-2].radianceTransmittance.w,1);
+}
+
+
+#include <filesystem>
+#include <fstream>
+TEST_F(VolumeRaymarchGpuTest, MediumSceneImageReferenceWithOpaqueDepth)
+{
+    MediumSceneGpu batch;ASSERT_TRUE(batch.create(ctx_,loadSPVRepo("shaders/medium_scene.comp.spv")));
+    struct Cleanup {MediumSceneGpu& gpu;VulkanContext& ctx;~Cleanup(){gpu.destroy(ctx);}} cleanup{batch,ctx_};
+    ScalarGridDesc desc;desc.nx=desc.ny=desc.nz=8;desc.origin=glm::vec3(-2);desc.cellSize=.5f;
+    ScalarGrid3d density(desc,1);MediumScene scene;std::string error;
+    ASSERT_TRUE(scene.add(density,glm::mat4(1),{1,.6f,.9f,.3f},error));
+    ASSERT_TRUE(scene.addShared(0,glm::translate(glm::mat4(1),glm::vec3(-1,-2,-1))*glm::scale(glm::mat4(1),glm::vec3(.5f)),{1,.3f,.6f,-.2f},error));
+    MediumLight sun;sun.directionRange={-.5f,-.8f,-1,0};sun.colorIntensity={1,.9f,.7f,4};scene.lights.push_back(sun);
+    scene.opaque.push_back({{-2,-2,3,0},{2,-2,3,0},{0,2,3,0}});
+    MediumMarch p;p.step=.12f;p.shadowStep=.16f;p.ambient=.15f;
+    constexpr int width=64,height=48;
+    std::filesystem::create_directories("screenshots/medium_scene");
+    for(int view=0;view<3;++view){
+        glm::vec3 eye=view==2?glm::vec3(0,0,0):glm::vec3(0,0,-7);
+        auto projection=glm::perspective(glm::radians(50.f),float(width)/height,.1f,100.f);
+        auto inverse=glm::inverse(projection*glm::lookAt(eye,eye+glm::vec3(0,0,1),glm::vec3(0,1,0)));
+        std::vector<MediumRay> rays;std::vector<glm::vec3> backgrounds;
+        for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+            auto ray=MediumScene::rayFromDepth(inverse,eye,(x+.5f)/width,(y+.5f)/height,1);
+            glm::vec3 d(ray.direction),sphere(.5f,0,view==0?-3.f:3.f),oc=eye-sphere;
+            float b=glm::dot(oc,d),c=glm::dot(oc,oc)-.7f*.7f,discriminant=b*b-c;
+            glm::vec3 background(.025f,.045f,.08f);
+            if(discriminant>=0){float hit=-b-std::sqrt(discriminant);if(hit>0){ray.originDistance.w=hit;
+                auto n=glm::normalize(eye+d*hit-sphere);background=glm::vec3(.2f,.45f,.7f)*(.25f+.75f*std::max(0.f,glm::dot(n,glm::normalize(glm::vec3(-1,1,-1)))));}}
+            rays.push_back(ray);backgrounds.push_back(background);
+        }
+        std::vector<MediumSample> gpu;ASSERT_TRUE(batch.evaluate(ctx_,pool_,scene,rays,p,gpu,error))<<error;
+        std::string base="screenshots/medium_scene/view_"+std::to_string(view);
+        std::ofstream gpuFile(base+"_gpu.ppm",std::ios::binary),cpuFile(base+"_cpu.ppm",std::ios::binary);
+        gpuFile<<"P6\n"<<width<<" "<<height<<"\n255\n";cpuFile<<"P6\n"<<width<<" "<<height<<"\n255\n";
+        float maximum=0;
+        for(size_t i=0;i<rays.size();++i){auto cpu=scene.integrate(rays[i],p);ASSERT_EQ(cpu.status.y,0);
+            maximum=std::max(maximum,glm::length(cpu.radianceTransmittance-gpu[i].radianceTransmittance));
+            for(const auto& item:{std::pair{&gpuFile,gpu[i]},std::pair{&cpuFile,cpu}}){auto r=item.second.radianceTransmittance;
+                auto color=glm::clamp(glm::vec3(r)+r.w*backgrounds[i],glm::vec3(0),glm::vec3(1));
+                for(int c=0;c<3;++c){unsigned char v=static_cast<unsigned char>(std::pow(color[c],1/2.2f)*255+.5f);item.first->write(reinterpret_cast<const char*>(&v),1);}}
+        }
+        EXPECT_LT(maximum,1e-3f)<<"view "<<view;
+    }
+}
+
+
+TEST_F(VolumeRaymarchGpuTest, MediumSceneEmptyAndInvalidBatchesAreExplicit)
+{
+    MediumSceneGpu batch;ASSERT_TRUE(batch.create(ctx_,loadSPVRepo("shaders/medium_scene.comp.spv")));
+    struct Cleanup {MediumSceneGpu& gpu;VulkanContext& ctx;~Cleanup(){gpu.destroy(ctx);}} cleanup{batch,ctx_};
+    MediumScene scene;MediumMarch settings;std::string error;std::vector<MediumSample> result;
+    MediumRay ray{{0,0,0,10},{0,0,1,0}};
+    ASSERT_TRUE(batch.evaluate(ctx_,pool_,scene,std::span(&ray,1),settings,result,error));
+    ASSERT_EQ(result.size(),1u);EXPECT_EQ(result[0].radianceTransmittance.w,1);
+    settings.step=0;EXPECT_FALSE(batch.evaluate(ctx_,pool_,scene,std::span(&ray,1),settings,result,error));EXPECT_TRUE(result.empty());
+    settings.step=.05f;ray.direction={0,0,0,0};EXPECT_FALSE(batch.evaluate(ctx_,pool_,scene,std::span(&ray,1),settings,result,error));
+    ray.direction={0,0,1,0};ScalarGridDesc desc;desc.nx=desc.ny=desc.nz=2;
+    ASSERT_TRUE(scene.add(ScalarGrid3d(desc,1),glm::mat4(1),{1,1,1,0},error));
+    settings.maxSteps=1;EXPECT_FALSE(batch.evaluate(ctx_,pool_,scene,std::span(&ray,1),settings,result,error));EXPECT_TRUE(result.empty());
+}

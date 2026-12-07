@@ -28,5 +28,8 @@ if errorlevel 1 ( echo FAILED: volume_pbvr_accumulate.comp & exit /b 1 )
 %GLSLC% -fshader-stage=frag "%OUTDIR%volume_pbvr_composite.frag" -o "%OUTDIR%volume_pbvr_composite.frag.spv"
 if errorlevel 1 ( echo FAILED: volume_pbvr_composite.frag & exit /b 1 )
 
+%GLSLC% -fshader-stage=comp "%OUTDIR%medium_scene.comp" -o "%OUTDIR%medium_scene.comp.spv"
+if errorlevel 1 ( echo FAILED: medium_scene.comp & exit /b 1 )
+
 echo Done.
 endlocal

@@ -113,6 +113,7 @@ function(phantom_add_volume_core)
         ${CGLIB_ROOT}/Volume/Core/Volume.cpp
         ${CGLIB_ROOT}/Volume/Core/VolumeNode.cpp
         ${CGLIB_ROOT}/Volume/Core/VolumeScattering.cpp
+        ${CGLIB_ROOT}/Volume/Core/MediumScene.cpp
     )
     target_include_directories(VolumeCore PUBLIC ${REPO_ROOT})
     target_link_libraries(VolumeCore PUBLIC MathCore SpaceCore GraphicsCore)

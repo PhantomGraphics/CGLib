@@ -206,3 +206,53 @@ TEST(ScalarGrid3dTest, TrilinearSampling)
   ScalarGrid3d b(d, 1.0f, 7.0f);
   EXPECT_NEAR(b.sample(Vector3df(-5, 0, 0)), 7.0f, 1e-6f);
 }
+
+
+#include "../Core/MediumScene.h"
+#include "CGLib/ThirdParty/glm/glm/gtc/matrix_transform.hpp"
+TEST(MediumScene, OverlapOrderDepthAndSharedResource)
+{
+    ScalarGridDesc desc;desc.nx=desc.ny=desc.nz=2;
+    ScalarGrid3d grid(desc,1);MediumScene scene;std::string error;
+    ASSERT_TRUE(scene.add(grid,Matrix4df(1),Vector4df(1,1,1,0),error))<<error;
+    ASSERT_TRUE(scene.addShared(0,Matrix4df(1),Vector4df(2,1,.5f,0),error))<<error;
+    EXPECT_EQ(scene.density.size(),8u);
+    MediumMarch p;p.step=.01f;p.ambient=1;
+    ASSERT_TRUE(scene.validate(p,error))<<error;
+    MediumRay ray{{-1,1,1,10},{1,0,0,0}};
+    auto r=scene.integrate(ray,p);
+    EXPECT_EQ(r.status.y,0);EXPECT_NEAR(r.radianceTransmittance.w,std::exp(-6.f),2e-5f);
+    EXPECT_NEAR(r.radianceTransmittance.x,(1-std::exp(-6.f))*2/3,2e-5f);
+    std::reverse(scene.media.begin(),scene.media.end());
+    auto reversed=scene.integrate(ray,p);EXPECT_NEAR(reversed.radianceTransmittance.x,r.radianceTransmittance.x,1e-6f);
+    ray.originDistance.w=.5f;EXPECT_EQ(scene.integrate(ray,p).radianceTransmittance.w,1);
+    ray.originDistance.w=2;EXPECT_NEAR(scene.integrate(ray,p).radianceTransmittance.w,std::exp(-3.f),2e-5f);
+    ray.originDistance={1,1,1,.5f};EXPECT_NEAR(scene.integrate(ray,p).radianceTransmittance.w,std::exp(-1.5f),2e-5f);
+}
+TEST(MediumScene, LightsAndOpaqueShadow)
+{
+    ScalarGridDesc desc;desc.nx=desc.ny=desc.nz=2;
+    ScalarGrid3d grid(desc,.2f);MediumScene scene;std::string error;
+    ASSERT_TRUE(scene.add(grid,Matrix4df(1),Vector4df(1,1,1,0),error));
+    MediumLight l;l.directionRange={0,0,-1,0};scene.lights.push_back(l);
+    MediumRay ray{{-1,1,1,10},{1,0,0,0}};MediumMarch p;p.step=p.shadowStep=.05f;
+    auto lit=scene.integrate(ray,p);EXPECT_GT(lit.radianceTransmittance.x,0);
+    scene.opaque.push_back({{-100,-100,3,0},{100,-100,3,0},{0,100,3,0}});
+    auto shadow=scene.integrate(ray,p);EXPECT_EQ(shadow.radianceTransmittance.x,0);
+    EXPECT_EQ(lit.radianceTransmittance.w,shadow.radianceTransmittance.w);
+    scene.opaque.clear();scene.lights[0].positionKind={1,1,4,1};
+    auto point=scene.integrate(ray,p);EXPECT_GT(point.radianceTransmittance.x,0);
+    scene.lights[0].positionKind.w=2;scene.lights[0].directionRange={0,0,1,0};
+    EXPECT_EQ(scene.integrate(ray,p).radianceTransmittance.x,0);
+    scene.lights[0].directionRange={0,0,-1,0};EXPECT_GT(scene.integrate(ray,p).radianceTransmittance.x,0);
+}
+TEST(MediumScene, InvalidInputAndExplicitWorkCap)
+{
+    ScalarGridDesc desc;desc.nx=desc.ny=desc.nz=2;ScalarGrid3d grid(desc,1);
+    MediumScene scene;std::string error;MediumMarch p;
+    EXPECT_FALSE(scene.add(grid,Matrix4df(0),Vector4df(1),error));
+    ASSERT_TRUE(scene.add(grid,Matrix4df(1),Vector4df(1,1,1,0),error));
+    p.step=0;EXPECT_FALSE(scene.validate(p,error));p.step=.001f;p.maxSteps=1;
+    EXPECT_EQ(scene.integrate({{-1,1,1,10},{1,0,0,0}},p).status.y,1);
+    scene.media[0].dimensions.w=1000;EXPECT_FALSE(scene.validate(p,error));
+}

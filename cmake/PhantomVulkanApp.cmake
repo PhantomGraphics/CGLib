@@ -379,6 +379,7 @@ function(phantom_add_volumeraymarch_core)
     add_library(VolumeRaymarch STATIC
         ${CGLIB_ROOT}/Volume/VolumeRaymarch/Volume3dImage.cpp
         ${CGLIB_ROOT}/Volume/VolumeRaymarch/VolumeRaymarchGpu.cpp
+        ${CGLIB_ROOT}/Volume/VolumeRaymarch/MediumSceneGpu.cpp
         ${CGLIB_ROOT}/Volume/VolumeRaymarch/VolumePBVRGpu.cpp
     )
     target_include_directories(VolumeRaymarch PUBLIC
