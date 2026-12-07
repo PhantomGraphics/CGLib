@@ -43,17 +43,19 @@ struct VulkanImage {
                        VkFormat format, VkImageTiling tiling,
                        VkImageUsageFlags usage, VkMemoryPropertyFlags props,
                        VkImage& image, VkDeviceMemory& memory,
-                       uint32_t mipLevels = 1);
+                       uint32_t mipLevels = 1, VkImageCreateFlags flags = 0);
 
     /// @brief createFromPixelsRGBA8() for any uncompressed color @p format whose texel is
     ///        @p bytesPerPixel bytes (e.g. VK_FORMAT_R8G8_SNORM with 2). The mip chain, when requested,
     ///        needs the format to support linear blits on this device; otherwise one level is made.
+    ///        sampledFormat may be UNDEFINED (same as format), or UNORM for an SRGB RGBA8 image
+    ///        when shader-side decoding must be preserved. Other reinterpretations are rejected.
     static bool createFromPixels(const VulkanContext& ctx, const VulkanCommandPool& pool,
                                  const uint8_t* pixels, uint32_t bytesPerPixel,
                                  uint32_t width, uint32_t height, VkFormat format,
                                  bool generateMips,
                                  VkImage& image, VkDeviceMemory& memory, VkImageView& view,
-                                 uint32_t* outMipLevels = nullptr);
+                                 uint32_t* outMipLevels = nullptr, VkFormat sampledFormat = VK_FORMAT_UNDEFINED);
 
     /// @brief Uploads six square RGBA8 faces into a new device-local cube image (single mip level,
     ///        VK_IMAGE_VIEW_TYPE_CUBE view, left in SHADER_READ_ONLY_OPTIMAL).
@@ -93,11 +95,13 @@ struct VulkanImage {
     /// The caller owns the outputs on success (destroy view, image, then free memory).
     /// @param outMipLevels [out, optional] Level count actually created (for a sampler's maxLod).
     /// @return false on failure.
+    /// @param srgbMips Generate RGB mips in linear light using an sRGB image. The returned view
+    /// remains UNORM for callers that decode sRGB in their shader; alpha stays linear.
     static bool createFromPixelsRGBA8(const VulkanContext& ctx, const VulkanCommandPool& pool,
                                       const uint8_t* pixels, uint32_t width, uint32_t height,
                                       bool generateMips,
                                       VkImage& image, VkDeviceMemory& memory, VkImageView& view,
-                                      uint32_t* outMipLevels = nullptr);
+                                      uint32_t* outMipLevels = nullptr, bool srgbMips = false);
 };
 
 } // namespace VKG

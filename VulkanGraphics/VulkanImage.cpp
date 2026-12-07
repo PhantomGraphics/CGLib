@@ -34,10 +34,11 @@ bool VulkanImage::create(const VulkanContext& ctx,
                           VkFormat format, VkImageTiling tiling,
                           VkImageUsageFlags usage, VkMemoryPropertyFlags props,
                           VkImage& image, VkDeviceMemory& memory,
-                          uint32_t mipLevels)
+                          uint32_t mipLevels, VkImageCreateFlags flags)
 {
     VkImageCreateInfo ci{};
     ci.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    ci.flags         = flags;
     ci.imageType     = VK_IMAGE_TYPE_2D;
     ci.extent        = {width, height, 1};
     ci.mipLevels     = mipLevels;
@@ -89,10 +90,11 @@ bool VulkanImage::createFromPixelsRGBA8(const VulkanContext& ctx, const VulkanCo
                                         const uint8_t* pixels, uint32_t width, uint32_t height,
                                         bool generateMips,
                                         VkImage& image, VkDeviceMemory& memory, VkImageView& view,
-                                        uint32_t* outMipLevels)
+                                        uint32_t* outMipLevels, bool srgbMips)
 {
-    return createFromPixels(ctx, pool, pixels, 4, width, height, VK_FORMAT_R8G8B8A8_UNORM, generateMips,
-                            image, memory, view, outMipLevels);
+    return createFromPixels(ctx, pool, pixels, 4, width, height,
+                            srgbMips ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, generateMips,
+                            image, memory, view, outMipLevels, VK_FORMAT_R8G8B8A8_UNORM);
 }
 
 bool VulkanImage::createFromPixels(const VulkanContext& ctx, const VulkanCommandPool& pool,
@@ -100,13 +102,16 @@ bool VulkanImage::createFromPixels(const VulkanContext& ctx, const VulkanCommand
                                    uint32_t width, uint32_t height, VkFormat format,
                                    bool generateMips,
                                    VkImage& image, VkDeviceMemory& memory, VkImageView& view,
-                                   uint32_t* outMipLevels)
+                                   uint32_t* outMipLevels, VkFormat sampledFormat)
 {
     image = VK_NULL_HANDLE;
     memory = VK_NULL_HANDLE;
     view = VK_NULL_HANDLE;
     if (outMipLevels) *outMipLevels = 1;
     if (!pixels || width == 0 || height == 0 || bytesPerPixel == 0) return false;
+    if (sampledFormat == VK_FORMAT_UNDEFINED) sampledFormat = format;
+    // Only expose the reinterpretation needed for sRGB-aware mips with shader-side decoding.
+    if (sampledFormat != format && !(format == VK_FORMAT_R8G8B8A8_SRGB && sampledFormat == VK_FORMAT_R8G8B8A8_UNORM)) return false;
 
     const VkDeviceSize imageSize = static_cast<VkDeviceSize>(width) * height * bytesPerPixel;
 
@@ -129,7 +134,8 @@ bool VulkanImage::createFromPixels(const VulkanContext& ctx, const VulkanCommand
     VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     if (mipLevels > 1) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     if (!create(ctx, width, height, format, VK_IMAGE_TILING_OPTIMAL, usage,
-                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, image, memory, mipLevels)) {
+                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, image, memory, mipLevels,
+                sampledFormat != format ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0)) {
         staging.destroy();
         image = VK_NULL_HANDLE;
         memory = VK_NULL_HANDLE;
@@ -205,7 +211,7 @@ bool VulkanImage::createFromPixels(const VulkanContext& ctx, const VulkanCommand
     if (!pool.endSingleTimeCommands(cmd)) return releaseImage();
     staging.destroy();
 
-    view = createView(ctx.getDevice(), image, format, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels);
+    view = createView(ctx.getDevice(), image, sampledFormat, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels);
     if (view == VK_NULL_HANDLE) {
         vkDestroyImage(ctx.getDevice(), image, nullptr);
         vkFreeMemory(ctx.getDevice(), memory, nullptr);

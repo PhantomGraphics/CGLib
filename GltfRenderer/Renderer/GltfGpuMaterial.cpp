@@ -15,20 +15,22 @@ using namespace Phantom::Gltf;
 //  Helpers: create a 2D texture from raw RGBA8 pixels
 // ============================================================
 
-// Full mip chain (box-filtered by vkCmdBlitImage) so tiled textures on large surfaces --
+// Full mip chain (linearly filtered by vkCmdBlitImage) so tiled textures on large surfaces --
 // terrain, floors -- minify without shimmering; VulkanImage falls back to a single level if the
 // format cannot be linearly blitted. Returns the level count for the sampler's maxLod, or 0 on
 // failure (outputs are then left VK_NULL_HANDLE and nothing is leaked).
+// Base Color and Emissive use sRGB blits for linear-light RGB averaging, then a UNORM
+// view preserves the existing shader's single sRGB decode. Data maps remain UNORM.
 static uint32_t createTextureFromPixels(
     const Phantom::VKG::VulkanContext& ctx,
     const Phantom::VKG::VulkanCommandPool& pool,
     const uint8_t* pixels, int w, int h,
-    VkImage& outImage, VkDeviceMemory& outMemory, VkImageView& outView)
+    VkImage& outImage, VkDeviceMemory& outMemory, VkImageView& outView, bool srgbMips = false)
 {
     uint32_t mipLevels = 0;
     if (!Phantom::VKG::VulkanImage::createFromPixelsRGBA8(ctx, pool, pixels,
             static_cast<uint32_t>(w), static_cast<uint32_t>(h), true,
-            outImage, outMemory, outView, &mipLevels))
+            outImage, outMemory, outView, &mipLevels, srgbMips))
         return 0;
     return mipLevels;
 }
@@ -64,7 +66,7 @@ bool GltfGpuMaterial::uploadTexture(const Phantom::VKG::VulkanContext& ctx, cons
 
     const uint32_t mipLevels = createTextureFromPixels(ctx, pool,
         img.pixels.data(), img.width, img.height,
-        texImages_[slotIndex], texMemory_[slotIndex], outView);
+        texImages_[slotIndex], texMemory_[slotIndex], outView, slotIndex == 0 || slotIndex == 4);
     if (mipLevels == 0) return false; // upload failed: nothing was left allocated, slot keeps the fallback
     texViews_[slotIndex] = outView;
 
