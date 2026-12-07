@@ -19,6 +19,10 @@ public:
                 float maxAnisotropy = 1.0f,
                 float maxLod = 0.0f);
 
+    /// @brief Creates a sampler with independent min/mag filters and U/V address modes.
+    /// @return false if sampler creation fails. The caller must enable requested device features.
+    bool create(VkDevice device, const VkSamplerCreateInfo& settings);
+
     void destroy(VkDevice device);
 
     VkSampler get() const { return sampler_; }

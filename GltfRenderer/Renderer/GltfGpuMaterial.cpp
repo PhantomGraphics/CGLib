@@ -68,17 +68,34 @@ bool GltfGpuMaterial::uploadTexture(const Phantom::VKG::VulkanContext& ctx, cons
     if (mipLevels == 0) return false; // upload failed: nothing was left allocated, slot keeps the fallback
     texViews_[slotIndex] = outView;
 
-    VkFilter filter             = VK_FILTER_LINEAR;
-    VkSamplerAddressMode wrap   = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    VkSamplerCreateInfo sampling{};
+    sampling.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    sampling.magFilter = sampling.minFilter = VK_FILTER_LINEAR;
+    sampling.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sampling.addressModeU = sampling.addressModeV = sampling.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sampling.maxLod = static_cast<float>(mipLevels - 1);
+    sampling.maxAnisotropy = 1.0f;
     if (tex.samplerIndex >= 0 && tex.samplerIndex < (int)doc.samplers.size()) {
         const auto& samp = doc.samplers[tex.samplerIndex];
-        filter = (samp.magFilter == 9728) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
-        wrap   = (samp.wrapS == 33071)    ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
-               : (samp.wrapS == 33648)    ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT
-                                          : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        sampling.magFilter = samp.magFilter == 9728 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        sampling.minFilter = (samp.minFilter == 9728 || samp.minFilter == 9984 || samp.minFilter == 9986)
+            ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        sampling.mipmapMode = (samp.minFilter == 9984 || samp.minFilter == 9985)
+            ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        if (samp.minFilter == 9728 || samp.minFilter == 9729) {
+            // Vulkan's GL filter mapping: maxLod=0 would always select magFilter.
+            // Nearest mip selection with maxLod=.25 keeps level 0 but permits minification.
+            sampling.maxLod = .25f;
+            sampling.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        }
+        auto addressMode = [](int wrap) {
+            return wrap == 33071 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+                : wrap == 33648 ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        };
+        sampling.addressModeU = addressMode(samp.wrapS);
+        sampling.addressModeV = addressMode(samp.wrapT);
     }
-    outSampler.create(ctx.getDevice(), filter, wrap, false, 1.0f, static_cast<float>(mipLevels));
-    return true;
+    return outSampler.create(ctx.getDevice(), sampling);
 }
 
 bool GltfGpuMaterial::build(const Phantom::VKG::VulkanContext& ctx, const Phantom::VKG::VulkanCommandPool& pool,

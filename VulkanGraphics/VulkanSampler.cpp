@@ -10,9 +10,6 @@ bool VulkanSampler::create(VkDevice device,
                            float maxAnisotropy,
                            float maxLod)
 {
-    // Re-creating a live object releases the previous handles first (no leak).
-    destroy(device);
-
     VkSamplerCreateInfo ci{};
     ci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     ci.magFilter = filter;
@@ -31,7 +28,14 @@ bool VulkanSampler::create(VkDevice device,
     ci.minLod = 0.0f;
     ci.maxLod = maxLod;
 
-    VKG_CHECK(vkCreateSampler(device, &ci, nullptr, &sampler_),
+    return create(device, ci);
+}
+
+bool VulkanSampler::create(VkDevice device, const VkSamplerCreateInfo& settings)
+{
+    // Re-creating a live object releases the previous handles first (no leak).
+    destroy(device);
+    VKG_CHECK(vkCreateSampler(device, &settings, nullptr, &sampler_),
               "Failed to create sampler", false);
     return true;
 }
