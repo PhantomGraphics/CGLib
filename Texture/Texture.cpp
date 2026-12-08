@@ -33,7 +33,9 @@ const std::vector<NodeInfo>& catalog() {
     static const std::vector<NodeInfo> items{{NodeType::Solid,"solid",0},{NodeType::Noise,"noise",0},
         {NodeType::Gradient,"gradient",0},{NodeType::Checker,"checker",0},
         {NodeType::Blend,"blend",3},{NodeType::BaseColor,"base_color",1},{NodeType::Paint,"paint",0},{NodeType::Perlin,"perlin",0},
-        {NodeType::Mandelbrot,"mandelbrot",0},{NodeType::Julia,"julia",0}};
+        {NodeType::Mandelbrot,"mandelbrot",0},{NodeType::Julia,"julia",0},
+        {NodeType::HeightOutput,"height_output",1},{NodeType::OcclusionOutput,"occlusion_output",1},
+        {NodeType::RoughnessOutput,"roughness_output",1},{NodeType::MetallicOutput,"metallic_output",1}};
     return items;
 }
 static const NodeInfo* info(NodeType type) {
@@ -46,13 +48,15 @@ static Math::Noise::FractalSettings fractalSettings(const NoiseSettings& s) {
 }
 static bool bounded(double v) { return std::isfinite(v) && std::abs(v)<=1000000; }
 static bool procedural(NodeType t) { return t==NodeType::Perlin || t==NodeType::Mandelbrot || t==NodeType::Julia; }
+static bool scalarOutput(NodeType t) { return t==NodeType::HeightOutput || t==NodeType::OcclusionOutput || t==NodeType::RoughnessOutput || t==NodeType::MetallicOutput; }
+static bool terminal(NodeType t) { return t==NodeType::BaseColor || scalarOutput(t); }
 struct Graph {
     std::map<std::string, size_t> ids;
     std::vector<std::vector<size_t>> inputs;
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if ((r.formatVersion != 1 && r.formatVersion != 2 && r.formatVersion != 3) || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
+    if (r.formatVersion < 1 || r.formatVersion > 4 || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
     if (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)
         return fail(d,"Resolution must be 512, 1024, 2048 or 4096");
     if (r.nodes.empty() || r.nodes.size() > 256) return fail(d,"Graph must contain 1..256 nodes");
@@ -65,6 +69,7 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
         for (auto c : {node.first,node.second}) for (float v : c)
             if (!std::isfinite(v) || v < 0 || v > 1) return fail(d,"Colors must be finite linear RGBA in [0,1]");
         if (node.type == NodeType::Paint && r.formatVersion < 2) return fail(d,"Paint requires recipe version 2");
+        if (scalarOutput(node.type) && r.formatVersion < 4) return fail(d,"Scalar output nodes require recipe version 4");
         if (node.type != NodeType::Paint && !node.strokes.empty()) return fail(d,"Strokes require a paint node");
         if (procedural(node.type) && r.formatVersion<3) return fail(d,"Procedural nodes require recipe version 3");
         if (node.type==NodeType::Perlin) {
@@ -97,11 +102,11 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
         g.inputs[n].assign(i->inputs, r.nodes.size());
     }
     auto out = g.ids.find(r.output);
-    if (out == g.ids.end() || r.nodes[out->second].type != NodeType::BaseColor) return fail(d,"Output must reference a Base Color node");
+    if (out == g.ids.end() || !terminal(r.nodes[out->second].type)) return fail(d,"Output must reference a terminal node");
     for (const auto& c : r.connections) {
         auto s = g.ids.find(c.source), t = g.ids.find(c.target);
         if (s == g.ids.end() || t == g.ids.end() || c.input >= g.inputs[t->second].size()) return fail(d,"Unknown node or input socket");
-        if (r.nodes[s->second].type == NodeType::BaseColor) return fail(d,"Base Color is a terminal socket, not a color source");
+        if (terminal(r.nodes[s->second].type)) return fail(d,"Output is a terminal socket, not a color source");
         auto& slot = g.inputs[t->second][c.input];
         if (slot != r.nodes.size()) return fail(d,"Input has multiple connections");
         slot = s->second;
@@ -261,6 +266,9 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                     break;
                 }
                 case NodeType::BaseColor: c=values[in[0]]; break;
+                case NodeType::HeightOutput: case NodeType::OcclusionOutput:
+                case NodeType::RoughnessOutput: case NodeType::MetallicOutput:
+                    c={values[in[0]][0],values[in[0]][0],values[in[0]][0],1}; break;
                 case NodeType::Paint: c=paint[n].pixels[size_t(y)*r.resolution+x]; break;
                 }
                 values[n]=c;

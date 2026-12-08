@@ -9,7 +9,8 @@
 
 namespace Phantom::Texture {
 using Color = std::array<float, 4>; // Straight alpha, linear RGB.
-enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia };
+enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia,
+    HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput };
 struct NoiseSettings {
     unsigned mode = 0, octaves = 5;
     float lacunarity = 2, gain = 0.5f, ridgeOffset = 1, ridgeFeedback = 2;

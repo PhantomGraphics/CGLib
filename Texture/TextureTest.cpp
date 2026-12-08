@@ -10,6 +10,31 @@
 #define STBI_ONLY_PNG
 #include "../ThirdParty/stb/stb_image.h"
 using namespace Phantom::Texture;
+TEST(TextureOutput, ScalarTerminalsRequireVersionFourAndUseLinearRed) {
+    for (auto type : {NodeType::HeightOutput, NodeType::OcclusionOutput, NodeType::RoughnessOutput, NodeType::MetallicOutput}) {
+        auto r=example(); r.nodes[0].type=NodeType::Solid;
+        r.nodes[0].first={0.25f,0.75f,0.9f,0.1f}; r.nodes.back().type=type;
+        std::string d,json; Image image;
+        for (unsigned version=1;version<=3;++version) { r.formatVersion=r.evaluatorVersion=version; EXPECT_FALSE(validate(r,d)); }
+        r.formatVersion=r.evaluatorVersion=4;
+        ASSERT_TRUE(evaluate(r,image,d))<<d; EXPECT_EQ(image.pixels[0],(Color{0.25f,0.25f,0.25f,1}));
+        ASSERT_TRUE(serialize(r,json,d)); Recipe loaded; ASSERT_TRUE(deserialize(json,loaded,d));
+        EXPECT_EQ(loaded.formatVersion,4u); EXPECT_EQ(loaded.evaluatorVersion,4u);
+        Image replay; ASSERT_TRUE(evaluate(loaded,replay,d)); EXPECT_EQ(image.pixels,replay.pixels);
+        PreviewEvaluator cache; ByteImage cached,full;
+        ASSERT_TRUE(cache.evaluate(r,cached,d)); ASSERT_TRUE(evaluateSrgb8(r,full,d,true)); EXPECT_EQ(cached.pixels,full.pixels);
+        r.nodes[0].first[0]=0.5f;
+        ASSERT_TRUE(cache.evaluate(r,cached,d)); ASSERT_TRUE(evaluateSrgb8(r,full,d,true)); EXPECT_EQ(cached.pixels,full.pixels);
+        // A terminal cannot become another node's color source.
+        r.connections.push_back({r.output,r.nodes[0].id,0}); EXPECT_FALSE(validate(r,d));
+    }
+}
+TEST(TextureOutput, VersionFourPreservesLegacyColorAndRejectsMismatchedEvaluator) {
+    auto r=example(); std::string d; Image oldImage,current;
+    ASSERT_TRUE(evaluate(r,oldImage,d)); r.formatVersion=r.evaluatorVersion=4;
+    ASSERT_TRUE(evaluate(r,current,d)); EXPECT_EQ(oldImage.pixels,current.pixels);
+    r.evaluatorVersion=3; EXPECT_FALSE(validate(r,d));
+}
 TEST(TextureProcedural, RoundTripPreviewAndCacheInvalidation) {
     std::string d, json, again;
     for (auto type : {NodeType::Perlin,NodeType::Mandelbrot,NodeType::Julia}) {
