@@ -324,3 +324,66 @@ TEST(WaterTimeline, MissingModeRetainsLegacyManualTime) {
     std::atomic<bool> cancelled{true}; ctx.cancel=&cancelled;
     EXPECT_FALSE(evaluateGraph(g,reg(),ctx).success);
 }
+
+namespace {
+Graph sprayGraph(NodeId& spray) {
+    Graph g;
+    spray = addNode(g, "Spray").id;
+    const auto output = addNode(g, "Output").id;
+    addLink(g, spray, "Geometry", output, "Geometry");
+    return g;
+}
+double sprayExtent(const Mesh& m) {
+    double sum = 0;
+    for (size_t i = 0; i + 5 < m.positions.size(); i += 6) sum += std::abs(m.positions[i].x - m.positions[i + 1].x);
+    return sum;
+}
+}
+
+TEST(Spray, SeeksAreDeterministicWithConstantTopology) {
+    NodeId spray = 0;
+    Graph g = sprayGraph(spray);
+    setParam(*g.findNode(spray), "StartFrame", 12.f);
+    EvalCache cache;
+    EvalContext ctx;
+    for (double frame : {48., 12., 0., 72., 24., 48.}) {
+        ctx.frame = frame;
+        const auto cached = evaluateGraph(g, reg(), ctx, &cache);
+        const auto fresh = evaluateGraph(g, reg(), ctx);
+        ASSERT_TRUE(cached.success);
+        ASSERT_TRUE(fresh.success);
+        EXPECT_EQ(fresh.geometry->positions.size(), 120u * 6);
+        EXPECT_EQ(fresh.geometry->indices.size(), 120u * 24);
+        EXPECT_EQ(cached.geometry->positions, fresh.geometry->positions);
+        if (frame < 12) EXPECT_EQ(sprayExtent(*fresh.geometry), 0);
+        else EXPECT_GT(sprayExtent(*fresh.geometry), 0);
+    }
+}
+
+TEST(Spray, DurationEndsEmissionAndSeedChangesTheDroplets) {
+    NodeId spray = 0;
+    Graph g = sprayGraph(spray);
+    setParam(*g.findNode(spray), "Duration", .5f);
+    EvalContext ctx;
+    ctx.frame = 12;
+    const auto first = evaluateGraph(g, reg(), ctx);
+    setParam(*g.findNode(spray), "Seed", int32_t(7));
+    const auto other = evaluateGraph(g, reg(), ctx);
+    ASSERT_TRUE(first.success);
+    ASSERT_TRUE(other.success);
+    EXPECT_FALSE(first.geometry->positions == other.geometry->positions);
+    ctx.frame = 240;
+    const auto done = evaluateGraph(g, reg(), ctx);
+    ASSERT_TRUE(done.success);
+    EXPECT_EQ(sprayExtent(*done.geometry), 0);
+}
+
+TEST(Spray, RejectsInvalidAndOversizedSettings) {
+    NodeId spray = 0;
+    Graph g = sprayGraph(spray);
+    setParam(*g.findNode(spray), "Rate", 3000.f);
+    EXPECT_FALSE(evaluateGraph(g, reg(), EvalContext{}).success);
+    setParam(*g.findNode(spray), "Rate", 100.f);
+    setParam(*g.findNode(spray), "Lifetime", 0.f);
+    EXPECT_FALSE(evaluateGraph(g, reg(), EvalContext{}).success);
+}

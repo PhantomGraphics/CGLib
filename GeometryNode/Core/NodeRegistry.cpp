@@ -425,6 +425,100 @@ NodeRegistry makeBuiltin() {
         };
         r.add(std::move(d));
     }
+    {
+        NodeDefinition d;
+        d.typeId = "Spray";
+        d.displayName = "Spray";
+        d.category = "Effects";
+        d.description = "Deterministic spray driven by the timeline: droplet i leaves at i/Rate seconds and follows a ballistic path (no collisions, no water coupling). The vertex count is constant; unused droplets have zero size.";
+        d.inputs = {sock("Rate", "Rate (droplets per second)", SocketType::Float, 120.f),
+            sock("Lifetime", "Lifetime (seconds)", SocketType::Float, 1.f),
+            sock("Velocity", "Velocity", SocketType::Vector3, Vec3{0.f, 3.f, 0.f}),
+            sock("Spread", "Spread (cone half angle, degrees)", SocketType::Float, 25.f),
+            sock("Gravity", "Gravity (toward -Y)", SocketType::Float, 9.8f),
+            sock("Radius", "Emitter Radius (XZ disc)", SocketType::Float, .2f),
+            sock("Size", "Droplet Size", SocketType::Float, .05f),
+            sock("Seed", "Seed", SocketType::Int, int32_t(0)),
+            sock("StartFrame", "Start Frame", SocketType::Float, 0.f),
+            sock("Duration", "Duration (seconds, 0 = endless)", SocketType::Float, 0.f)};
+        d.outputs = {sock("Geometry", "Geometry", SocketType::Geometry)};
+        d.evaluate = [](NodeEvalContext& c) {
+            const double rate = c.getFloat("Rate"), life = c.getFloat("Lifetime"), spread = c.getFloat("Spread");
+            const double gravity = c.getFloat("Gravity"), radius = c.getFloat("Radius"), size = c.getFloat("Size");
+            const double start = c.getFloat("StartFrame"), duration = c.getFloat("Duration");
+            const Vec3 velocity = c.getVec3("Velocity");
+            auto in = [](double v, double lo, double hi) { return std::isfinite(v) && v >= lo && v <= hi; };
+            if (!in(rate, .001, 100000) || !in(life, .001, 60) || !in(spread, 0, 180) || !in(gravity, -1000, 1000) ||
+                !in(radius, 0, 10000) || !in(size, 0, 1000) || !in(start, 0, 1e9) || !in(duration, 0, 1e9) ||
+                !in(velocity.x, -1000, 1000) || !in(velocity.y, -1000, 1000) || !in(velocity.z, -1000, 1000) ||
+                !std::isfinite(c.eval().frame) || !std::isfinite(c.eval().fps) || c.eval().fps <= 0) {
+                c.fail(DiagCode::InvalidParameter, "Spray: invalid rate, lifetime (0.001..60), spread (0..180), velocity, gravity, radius, size, start frame or duration"); return;
+            }
+            const double slots = std::ceil(rate * life - 1e-6);
+            if (slots > 2000) { c.fail(DiagCode::LimitExceeded, "Spray: rate * lifetime exceeds 2000 droplets"); return; }
+            const int64_t count = std::max<int64_t>(1, static_cast<int64_t>(slots));
+            const double time = (c.eval().frame - start) / c.eval().fps;
+            // The newest droplet emitted so far; -1 before the start.
+            const int64_t newest = time < 0 ? -1 : static_cast<int64_t>(std::min(std::floor(time * rate + 1e-6), 1e15));
+
+            const double kPi = 3.14159265358979323846;
+            const double speed = std::sqrt(double(velocity.x) * velocity.x + double(velocity.y) * velocity.y + double(velocity.z) * velocity.z);
+            // Cone axis (the velocity) and two directions across it.
+            double axis[3] = {0, 1, 0};
+            if (speed > 0) { axis[0] = velocity.x / speed; axis[1] = velocity.y / speed; axis[2] = velocity.z / speed; }
+            const double helper[3] = {std::abs(axis[0]) < .9 ? 1.0 : 0.0, std::abs(axis[0]) < .9 ? 0.0 : 1.0, 0.0};
+            double side[3] = {axis[1] * helper[2] - axis[2] * helper[1], axis[2] * helper[0] - axis[0] * helper[2], axis[0] * helper[1] - axis[1] * helper[0]};
+            const double sideLength = std::sqrt(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
+            for (double& v : side) v /= sideLength;
+            const double up[3] = {axis[1] * side[2] - axis[2] * side[1], axis[2] * side[0] - axis[0] * side[2], axis[0] * side[1] - axis[1] * side[0]};
+
+            const Vec3 corners[6] = {{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}};
+            const uint32_t faces[24] = {0,2,4, 4,2,1, 1,2,5, 5,2,0, 0,4,3, 4,1,3, 1,5,3, 5,0,3};
+            if (uint64_t(count) * 24 > c.limits().maxIndices || uint64_t(count) * 6 > c.limits().maxVertices) {
+                c.fail(DiagCode::LimitExceeded, "Spray: result exceeds the resource limits"); return;
+            }
+            Mesh m;
+            m.positions.reserve(size_t(count) * 6);
+            m.normals.reserve(size_t(count) * 6);
+            m.indices.reserve(size_t(count) * 24);
+            const uint64_t seed = (uint64_t(c.seed()) << 32) ^ uint32_t(c.getInt("Seed"));
+            for (int64_t slot = 0; slot < count; ++slot) {
+                double p[3] = {0, 0, 0}, half = 0;
+                const int64_t i = newest < slot ? -1 : newest - (newest - slot) % count;
+                if (i >= 0) {
+                    const double born = double(i) / rate, age = std::max(0.0, time - born);
+                    if (age < life && (duration == 0 || born < duration)) {
+                        // SplitMix64 of (seed, droplet): independent of the evaluation order.
+                        uint64_t state = seed * 0x9E3779B97F4A7C15ull + uint64_t(i);
+                        auto next = [&state]() {
+                            uint64_t z = (state += 0x9E3779B97F4A7C15ull);
+                            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+                            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+                            return double((z ^ (z >> 31)) >> 11) * (1.0 / 9007199254740992.0);
+                        };
+                        const double cosTheta = 1 - next() * (1 - std::cos(spread * kPi / 180)), phi = 2 * kPi * next();
+                        const double sinTheta = std::sqrt(std::max(0.0, 1 - cosTheta * cosTheta));
+                        const double v = speed * (.8 + .4 * next());
+                        const double r = radius * std::sqrt(next()), angle = 2 * kPi * next();
+                        for (int k = 0; k < 3; ++k)
+                            p[k] = v * age * (axis[k] * cosTheta + (side[k] * std::cos(phi) + up[k] * std::sin(phi)) * sinTheta);
+                        p[0] += r * std::cos(angle);
+                        p[2] += r * std::sin(angle);
+                        p[1] -= .5 * gravity * age * age;
+                        half = .5 * size * (.5 + next()) * (1 - .7 * age / life);
+                    }
+                }
+                const uint32_t base = static_cast<uint32_t>(m.positions.size());
+                for (const Vec3& corner : corners) {
+                    m.positions.push_back({float(p[0] + corner.x * half), float(p[1] + corner.y * half), float(p[2] + corner.z * half)});
+                    m.normals.push_back(corner);
+                }
+                for (const uint32_t index : faces) m.indices.push_back(base + index);
+            }
+            c.setOutput("Geometry", GeometryPtr(std::make_shared<const Mesh>(std::move(m))));
+        };
+        r.add(std::move(d));
+    }
     registerFieldNodes(r);
     return r;
 }
