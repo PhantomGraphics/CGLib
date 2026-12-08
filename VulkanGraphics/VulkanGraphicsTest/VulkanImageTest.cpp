@@ -1,9 +1,71 @@
 #include "VulkanTestFixture.h"
 #include "../VulkanImage.h"
+#include "../VulkanBuffer.h"
+#include "../detail/NormalMip.h"
+#define VMA_STATIC_VULKAN_FUNCTIONS 0
+#define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
+#include <vk_mem_alloc.h>
 
 using Phantom::VKG::VulkanImage;
 
 using VulkanImageTest = VulkanTestFixture;
+
+TEST(NormalMip, NormalizesVectorMeansAndPreservesBase) {
+    const std::vector<uint8_t> pixels={255,128,128,9,128,128,255,8};
+    std::vector<Phantom::VKG::detail::NormalMipLevel> levels;
+    ASSERT_TRUE(Phantom::VKG::detail::buildNormalMipChain(pixels.data(),2,1,levels));
+    ASSERT_EQ(levels.size(),2u); EXPECT_EQ(levels[0].pixels,pixels);
+    EXPECT_NEAR(levels[1].pixels[0],218,1); EXPECT_NEAR(levels[1].pixels[1],128,1);
+    EXPECT_NEAR(levels[1].pixels[2],218,1); EXPECT_EQ(levels[1].pixels[3],255);
+    EXPECT_FALSE(Phantom::VKG::detail::buildNormalMipChain(nullptr,2,1,levels)); EXPECT_EQ(levels.size(),2u);
+}
+TEST(NormalMip, IncludesOddBorderAndCancellingNormals) {
+    const uint8_t pixels[]={255,128,128,255,255,128,128,255,128,128,255,255};
+    std::vector<Phantom::VKG::detail::NormalMipLevel> levels;
+    ASSERT_TRUE(Phantom::VKG::detail::buildNormalMipChain(pixels,3,1,levels));
+    ASSERT_EQ(levels.size(),2u); EXPECT_GT(levels[1].pixels[2],175); EXPECT_GT(levels[1].pixels[0],235);
+    const uint8_t opposite[]={255,128,128,255,0,127,127,255};
+    ASSERT_TRUE(Phantom::VKG::detail::buildNormalMipChain(opposite,1,2,levels));
+    EXPECT_EQ(levels[1].pixels,(std::vector<uint8_t>{128,128,255,255}));
+}
+TEST_F(VulkanImageTest, NormalMipUploadReadbackMatchesVectorFilteredLevels) {
+    const uint8_t xz[]={255,128,128,255,128,128,255,255};
+    std::vector<uint8_t> pixels; for(int i=0;i<4;++i) pixels.insert(pixels.end(),xz,xz+8);
+    std::vector<Phantom::VKG::detail::NormalMipLevel> levels;
+    ASSERT_TRUE(Phantom::VKG::detail::buildNormalMipChain(pixels.data(),4,2,levels));
+    VkImage image{}; VkDeviceMemory memory{}; VkImageView view{}; uint32_t mips=0;
+    ASSERT_TRUE(VulkanImage::createFromNormalPixelsRGBA8(ctx_,pool_,pixels.data(),4,2,image,memory,view,&mips));
+    EXPECT_EQ(mips,3u);
+    std::vector<VkBufferImageCopy> regions; std::vector<uint8_t> expected;
+    for(uint32_t i=0;i<levels.size();++i) {
+        VkBufferImageCopy region{}; region.bufferOffset=expected.size(); region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,i,0,1};
+        region.imageExtent={levels[i].width,levels[i].height,1}; regions.push_back(region);
+        expected.insert(expected.end(),levels[i].pixels.begin(),levels[i].pixels.end());
+    }
+    Phantom::VKG::VulkanBuffer readback;
+    ASSERT_TRUE(readback.createMapped(ctx_,expected.size(),VK_BUFFER_USAGE_TRANSFER_DST_BIT));
+    auto cmd=pool_.beginSingleTimeCommands(); ASSERT_NE(cmd,VK_NULL_HANDLE);
+    VkImageMemoryBarrier barrier{}; barrier.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    barrier.image=image; barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,mips,0,1};
+    barrier.srcAccessMask=VK_ACCESS_SHADER_READ_BIT; barrier.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+    vkCmdCopyImageToBuffer(cmd,image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback.get(),uint32_t(regions.size()),regions.data());
+    ASSERT_TRUE(pool_.endSingleTimeCommands(cmd));
+    ASSERT_EQ(vmaInvalidateAllocation(ctx_.getAllocator(),readback.getVmaAllocation(),0,VK_WHOLE_SIZE),VK_SUCCESS);
+    const auto* actual=static_cast<const uint8_t*>(readback.getMapped());
+    EXPECT_EQ(std::vector<uint8_t>(actual,actual+expected.size()),expected);
+    readback.destroy(); vkDestroyImageView(ctx_.getDevice(),view,nullptr);
+    vkDestroyImage(ctx_.getDevice(),image,nullptr); vkFreeMemory(ctx_.getDevice(),memory,nullptr);
+}
+TEST_F(VulkanImageTest, NormalMipUploadFailureClearsHandles) {
+    const uint8_t pixels[]={128,128,255,255}; Phantom::VKG::VulkanCommandPool invalid;
+    VkImage image{}; VkDeviceMemory memory{}; VkImageView view{};
+    EXPECT_FALSE(VulkanImage::createFromNormalPixelsRGBA8(ctx_,invalid,pixels,1,1,image,memory,view));
+    EXPECT_EQ(image,VK_NULL_HANDLE); EXPECT_EQ(memory,VK_NULL_HANDLE); EXPECT_EQ(view,VK_NULL_HANDLE);
+    EXPECT_FALSE(VulkanImage::createFromNormalPixelsRGBA8(ctx_,pool_,nullptr,1,1,image,memory,view));
+}
 
 TEST_F(VulkanImageTest, UploadWithUninitializedPoolLeavesOutputsNull) {
     Phantom::VKG::VulkanCommandPool invalidPool;

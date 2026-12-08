@@ -21,6 +21,7 @@ using namespace Phantom::Gltf;
 // failure (outputs are then left VK_NULL_HANDLE and nothing is leaked).
 // Base Color and Emissive use sRGB blits for linear-light RGB averaging, then a UNORM
 // view preserves the existing shader's single sRGB decode. Data maps remain UNORM.
+// The normal slot uses CPU vector-filtered mips instead of color-channel blits.
 static uint32_t createTextureFromPixels(
     const Phantom::VKG::VulkanContext& ctx,
     const Phantom::VKG::VulkanCommandPool& pool,
@@ -64,7 +65,12 @@ bool GltfGpuMaterial::uploadTexture(const Phantom::VKG::VulkanContext& ctx, cons
     const auto& img = doc.images[tex.imageIndex];
     if (img.pixels.empty()) return false;
 
-    const uint32_t mipLevels = createTextureFromPixels(ctx, pool,
+    uint32_t mipLevels = 0;
+    if (slotIndex == 2) {
+        if (!Phantom::VKG::VulkanImage::createFromNormalPixelsRGBA8(ctx, pool, img.pixels.data(),
+            static_cast<uint32_t>(img.width), static_cast<uint32_t>(img.height),
+            texImages_[slotIndex], texMemory_[slotIndex], outView, &mipLevels)) return false;
+    } else mipLevels = createTextureFromPixels(ctx, pool,
         img.pixels.data(), img.width, img.height,
         texImages_[slotIndex], texMemory_[slotIndex], outView, slotIndex == 0 || slotIndex == 4);
     if (mipLevels == 0) return false; // upload failed: nothing was left allocated, slot keeps the fallback

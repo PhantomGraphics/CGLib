@@ -3,6 +3,7 @@
 #include "VulkanCommandPool.h"
 #include "VulkanBuffer.h"
 #include "detail/VkCheckInternal.h"
+#include "detail/NormalMip.h"
 
 #include <algorithm>
 
@@ -95,6 +96,62 @@ bool VulkanImage::createFromPixelsRGBA8(const VulkanContext& ctx, const VulkanCo
     return createFromPixels(ctx, pool, pixels, 4, width, height,
                             srgbMips ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, generateMips,
                             image, memory, view, outMipLevels, VK_FORMAT_R8G8B8A8_UNORM);
+}
+
+bool VulkanImage::createFromNormalPixelsRGBA8(const VulkanContext& ctx, const VulkanCommandPool& pool,
+                                            const uint8_t* pixels, uint32_t width, uint32_t height,
+                                            VkImage& image, VkDeviceMemory& memory, VkImageView& view,
+                                            uint32_t* outMipLevels)
+{
+    image=VK_NULL_HANDLE; memory=VK_NULL_HANDLE; view=VK_NULL_HANDLE;
+    if(outMipLevels) *outMipLevels=1;
+    if(!pixels || !width || !height) return false;
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(ctx.getPhysicalDevice(),&properties);
+    if(width>properties.limits.maxImageDimension2D || height>properties.limits.maxImageDimension2D) return false;
+    std::vector<detail::NormalMipLevel> levels;
+    if(!detail::buildNormalMipChain(pixels,width,height,levels)) return false;
+    std::vector<VkBufferImageCopy> regions;
+    VkDeviceSize bytes=0;
+    for(uint32_t i=0;i<levels.size();++i) {
+        VkBufferImageCopy region{}; region.bufferOffset=bytes;
+        region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,i,0,1};
+        region.imageExtent={levels[i].width,levels[i].height,1}; regions.push_back(region);
+        bytes+=levels[i].pixels.size();
+    }
+    VulkanBuffer staging;
+    if(!staging.createMapped(ctx,bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) return false;
+    std::vector<uint8_t> packed; packed.reserve(size_t(bytes));
+    for(const auto& level:levels) packed.insert(packed.end(),level.pixels.begin(),level.pixels.end());
+    staging.write(packed.data(),bytes);
+    const uint32_t mipCount=uint32_t(levels.size());
+    if(!create(ctx,width,height,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_TILING_OPTIMAL,
+        VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,image,memory,mipCount)) { staging.destroy(); return false; }
+    auto release=[&]() {
+        staging.destroy();
+        if(view) vkDestroyImageView(ctx.getDevice(),view,nullptr);
+        if(image) vkDestroyImage(ctx.getDevice(),image,nullptr);
+        if(memory) vkFreeMemory(ctx.getDevice(),memory,nullptr);
+        image=VK_NULL_HANDLE; memory=VK_NULL_HANDLE; view=VK_NULL_HANDLE; return false;
+    };
+    auto cmd=pool.beginSingleTimeCommands(); if(!cmd) return release();
+    VkImageMemoryBarrier barrier{}; barrier.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED; barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    barrier.image=image; barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,mipCount,0,1};
+    barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+    vkCmdCopyBufferToImage(cmd,staging.get(),image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,uint32_t(regions.size()),regions.data());
+    barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; barrier.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT; barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+    if(!pool.endSingleTimeCommands(cmd)) return release();
+    staging.destroy();
+    view=createView(ctx.getDevice(),image,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_ASPECT_COLOR_BIT,mipCount);
+    if(!view) return release();
+    if(outMipLevels) *outMipLevels=mipCount;
+    return true;
 }
 
 bool VulkanImage::createFromPixels(const VulkanContext& ctx, const VulkanCommandPool& pool,

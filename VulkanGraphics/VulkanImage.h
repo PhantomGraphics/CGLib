@@ -45,6 +45,14 @@ struct VulkanImage {
                        VkImage& image, VkDeviceMemory& memory,
                        uint32_t mipLevels = 1, VkImageCreateFlags flags = 0);
 
+    /// Uploads a tangent-space linear RGBA8 normal map with vector-filtered, renormalized mips.
+    /// Base pixels are unchanged; derived alpha is opaque. Cancelling normals fall back to +Z.
+    /// Does not apply roughness/normal-variance compensation or color encoding.
+    static bool createFromNormalPixelsRGBA8(const VulkanContext& ctx, const VulkanCommandPool& pool,
+                                          const uint8_t* pixels, uint32_t width, uint32_t height,
+                                          VkImage& image, VkDeviceMemory& memory, VkImageView& view,
+                                          uint32_t* outMipLevels = nullptr);
+
     /// @brief createFromPixelsRGBA8() for any uncompressed color @p format whose texel is
     ///        @p bytesPerPixel bytes (e.g. VK_FORMAT_R8G8_SNORM with 2). The mip chain, when requested,
     ///        needs the format to support linear blits on this device; otherwise one level is made.
