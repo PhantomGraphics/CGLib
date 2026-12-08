@@ -12,6 +12,7 @@
 #include "MeshEditOperations.h"
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace Phantom::MeshEdit {
@@ -25,6 +26,16 @@ namespace Phantom::MeshEdit {
 		float width = 1.f, height = 1.f;
 	};
 
+	// Geometric face selection. Every given condition must hold; all values are in the space of `transform`.
+	struct FaceCriteria {
+		std::optional<glm::vec3> normal;      // face normal within angleDeg of this direction (any non-zero length)
+		float angleDeg = 1.f;                 // 0..180
+		glm::vec3 min{ -3.402823466e38f };    // the face centre (vertex average) lies in [min, max]
+		glm::vec3 max{ 3.402823466e38f };
+		std::optional<glm::vec3> extreme;     // of the faces passing the above, keep the farthest along this direction ...
+		float tolerance = 1e-4f;              // ... and those within this distance of it
+	};
+
 	struct MeshPickOptions {
 		ElementKind kind = ElementKind::Vertex;
 		// false (default): elements hidden behind the mesh's own surface cannot be picked. true: see-through.
@@ -36,6 +47,11 @@ namespace Phantom::MeshEdit {
 	// Model matrix of an object transform: Translate * Ry * Rx * Rz * Scale (angles in degrees), as the PhantomStudio renderer.
 	glm::mat4 objectModelMatrix(const std::array<float, 3>& translation, const std::array<float, 3>& rotationEulerDeg,
 	                            const std::array<float, 3>& scale);
+
+	// Ids (ascending) of the faces matching `criteria`, with the vertices placed by the affine `transform` (identity = object
+	// local). Normals follow the transformed surface and stay outward under a mirroring transform; faces the transform
+	// collapses never match a normal condition.
+	std::vector<uint32_t> selectFacesByGeometry(const EditableMesh& mesh, const glm::mat4& transform, const FaceCriteria& criteria);
 
 	// Projects a local point to pixels. False if it is behind the camera.
 	bool projectToPixels(const MeshPickView& v, const float localPos[3], glm::vec2& pixel);

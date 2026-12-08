@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <set>
+#include <string>
+#include <cmath>
 #include <vector>
 
 #include "../Core/MeshEditPicking.h"
@@ -145,4 +147,79 @@ TEST(MeshEditPicking, EdgesOfTheBoxByCrossingBox) {
     const glm::vec2 mid = 0.5f * (pixelOf(v, box, 4) + pixelOf(v, box, 5));
     const auto hits = boxSelectMeshElements(box, v, mid.x + 2, mid.y + 2, mid.x - 2, mid.y - 2, o);
     EXPECT_NE(std::find(hits.begin(), hits.end(), box.findEdge(4, 5)->id), hits.end());
+}
+
+namespace {
+
+// The faces of `box` (half extent 0.5) matching `criteria`, as their local outward axes: "+x", "-y" ...
+std::set<std::string> axesOf(const EditableMesh& box, const std::vector<uint32_t>& ids) {
+    std::set<std::string> out;
+    for (uint32_t id : ids) {
+        float n[3];
+        newellNormal(box, *box.findFace(id), n);
+        for (int a = 0; a < 3; ++a)
+            if (std::abs(n[a]) > 0.5f) out.insert(std::string(n[a] > 0 ? "+" : "-") + "xyz"[a]);
+    }
+    return out;
+}
+
+FaceCriteria facing(const glm::vec3& direction, float angle = 1.f) {
+    FaceCriteria c;
+    c.normal = direction;
+    c.angleDeg = angle;
+    return c;
+}
+
+} // namespace
+
+TEST(MeshFaceSelection, NormalAndAngle) {
+    const EditableMesh box = makeEditableBox();
+    for (int axis = 0; axis < 3; ++axis)
+        for (float sign : { 1.f, -1.f }) {
+            glm::vec3 d(0.f);
+            d[axis] = sign * 3.f;  // any length
+            const auto hit = selectFacesByGeometry(box, glm::mat4(1.f), facing(d, 0.f));
+            ASSERT_EQ(hit.size(), 1u);
+            EXPECT_EQ(axesOf(box, hit), std::set<std::string>{ std::string(sign > 0 ? "+" : "-") + "xyz"[axis] });
+        }
+    EXPECT_TRUE(selectFacesByGeometry(box, glm::mat4(1.f), facing({ 1.f, 1.f, 0.f }, 44.f)).empty());
+    EXPECT_EQ(selectFacesByGeometry(box, glm::mat4(1.f), facing({ 1.f, 1.f, 0.f }, 45.f)).size(), 2u);
+    EXPECT_EQ(selectFacesByGeometry(box, glm::mat4(1.f), facing({ 1.f, 0.f, 0.f }, 180.f)).size(), 6u);
+}
+
+TEST(MeshFaceSelection, RangeAndExtreme) {
+    const EditableMesh box = makeEditableBox();
+    FaceCriteria range;
+    range.min.y = 0.5f;  // inclusive: only the top face centre
+    EXPECT_EQ(axesOf(box, selectFacesByGeometry(box, glm::mat4(1.f), range)), std::set<std::string>{ "+y" });
+
+    FaceCriteria front;
+    front.extreme = glm::vec3(0.f, 0.f, 1.f);
+    EXPECT_EQ(axesOf(box, selectFacesByGeometry(box, glm::mat4(1.f), front)), std::set<std::string>{ "+z" });
+    front.tolerance = 0.5f;  // the four side face centres are half a unit behind
+    EXPECT_EQ(selectFacesByGeometry(box, glm::mat4(1.f), front).size(), 5u);
+
+    // The farthest is taken among the faces that pass the other conditions.
+    front.tolerance = 1e-4f;
+    front.normal = glm::vec3(1.f, 0.f, 0.f);
+    EXPECT_EQ(axesOf(box, selectFacesByGeometry(box, glm::mat4(1.f), front)), std::set<std::string>{ "+x" });
+}
+
+TEST(MeshFaceSelection, FollowsTheTransform) {
+    const EditableMesh box = makeEditableBox();
+    // Local +x turned to world +y, stretched unevenly and moved.
+    const glm::mat4 placed = objectModelMatrix({ 10.f, 0.f, 0.f }, { 0.f, 0.f, 90.f }, { 4.f, 1.f, 2.f });
+    EXPECT_EQ(axesOf(box, selectFacesByGeometry(box, placed, facing({ 0.f, 1.f, 0.f }))), std::set<std::string>{ "+x" });
+    FaceCriteria top;
+    top.min.y = 1.9f;
+    top.max.y = 2.1f;
+    EXPECT_EQ(axesOf(box, selectFacesByGeometry(box, placed, top)), std::set<std::string>{ "+x" });
+
+    // A mirrored object keeps outward normals: world +x is the local -x face.
+    const glm::mat4 mirrored = glm::scale(glm::mat4(1.f), glm::vec3(-1.f, 1.f, 1.f));
+    EXPECT_EQ(axesOf(box, selectFacesByGeometry(box, mirrored, facing({ 1.f, 0.f, 0.f }))), std::set<std::string>{ "-x" });
+
+    // A collapsed transform has no normals to match.
+    const glm::mat4 flat = glm::scale(glm::mat4(1.f), glm::vec3(0.f, 0.f, 1.f));
+    EXPECT_TRUE(selectFacesByGeometry(box, flat, facing({ 1.f, 0.f, 0.f }, 180.f)).empty());
 }

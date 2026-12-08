@@ -275,4 +275,44 @@ std::vector<uint32_t> boxSelectMeshElements(const EditableMesh& mesh, const Mesh
 	return out;
 }
 
+std::vector<uint32_t> selectFacesByGeometry(const EditableMesh& mesh, const glm::mat4& transform, const FaceCriteria& criteria) {
+	const float handedness = glm::determinant(glm::mat3(transform)) < 0.f ? -1.f : 1.f;
+	const glm::vec3 wanted = criteria.normal ? glm::normalize(*criteria.normal) : glm::vec3(0.f);
+	const glm::vec3 along = criteria.extreme ? glm::normalize(*criteria.extreme) : glm::vec3(0.f);
+	// A little slack so that a face exactly at the angle (or exactly along it, for 0) survives rounding.
+	const float minCos = std::cos(glm::radians(criteria.angleDeg)) - 1e-5f;
+
+	std::vector<std::pair<uint32_t, float>> passed;  // id, distance along `extreme`
+	std::vector<glm::vec3> p;
+	for (const auto& f : mesh.faces) {
+		p.clear();
+		glm::vec3 centre(0.f);
+		for (const auto& corner : f.loop) {
+			const EditableVertex* v = mesh.findVertex(corner.vertex);
+			if (!v) break;
+			p.push_back(glm::vec3(transform * glm::vec4(v->pos[0], v->pos[1], v->pos[2], 1.f)));
+			centre += p.back();
+		}
+		if (p.size() != f.loop.size() || p.size() < 3) continue;
+		centre /= static_cast<float>(p.size());
+		if (glm::any(glm::lessThan(centre, criteria.min)) || glm::any(glm::greaterThan(centre, criteria.max))) continue;
+		if (criteria.normal) {
+			// Newell about the centre, which keeps the precision of faces far from the origin.
+			glm::vec3 n(0.f);
+			for (size_t i = 0; i < p.size(); ++i) n += glm::cross(p[i] - centre, p[(i + 1) % p.size()] - centre);
+			const float length = glm::length(n);
+			if (!(length > 0.f) || glm::dot(n / length, wanted) * handedness < minCos) continue;
+		}
+		passed.emplace_back(f.id, criteria.extreme ? glm::dot(centre, along) : 0.f);
+	}
+
+	float farthest = -std::numeric_limits<float>::infinity();
+	for (const auto& entry : passed) farthest = std::max(farthest, entry.second);
+	std::vector<uint32_t> out;
+	for (const auto& entry : passed)
+		if (!criteria.extreme || entry.second >= farthest - criteria.tolerance) out.push_back(entry.first);
+	std::sort(out.begin(), out.end());
+	return out;
+}
+
 } // namespace Phantom::MeshEdit
