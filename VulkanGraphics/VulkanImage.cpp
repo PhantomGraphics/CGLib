@@ -6,6 +6,7 @@
 #include "detail/NormalMip.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace Phantom::VKG {
 
@@ -110,7 +111,9 @@ bool VulkanImage::createFromNormalPixelsRGBA8(const VulkanContext& ctx, const Vu
     vkGetPhysicalDeviceProperties(ctx.getPhysicalDevice(),&properties);
     if(width>properties.limits.maxImageDimension2D || height>properties.limits.maxImageDimension2D) return false;
     std::vector<detail::NormalMipLevel> levels;
+    const auto generationStart=std::chrono::steady_clock::now();
     if(!detail::buildNormalMipChain(pixels,width,height,levels)) return false;
+    const auto generationEnd=std::chrono::steady_clock::now();
     std::vector<VkBufferImageCopy> regions;
     VkDeviceSize bytes=0;
     for(uint32_t i=0;i<levels.size();++i) {
@@ -151,6 +154,9 @@ bool VulkanImage::createFromNormalPixelsRGBA8(const VulkanContext& ctx, const Vu
     view=createView(ctx.getDevice(),image,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_ASPECT_COLOR_BIT,mipCount);
     if(!view) return release();
     if(outMipLevels) *outMipLevels=mipCount;
+    ctx.recordNormalMipUpload(bytes,
+        std::chrono::duration<double,std::milli>(generationEnd-generationStart).count(),
+        std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-generationEnd).count());
     return true;
 }
 

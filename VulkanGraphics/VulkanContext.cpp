@@ -102,6 +102,7 @@ bool VulkanContext::initDevice(VkSurfaceKHR surface) {
 }
 
 void VulkanContext::destroy() {
+    normalMipMetrics_={};
     if (allocator_) {
         vmaDestroyAllocator(allocator_);
         allocator_ = nullptr;

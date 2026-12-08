@@ -36,6 +36,9 @@ TEST_F(VulkanImageTest, NormalMipUploadReadbackMatchesVectorFilteredLevels) {
     VkImage image{}; VkDeviceMemory memory{}; VkImageView view{}; uint32_t mips=0;
     ASSERT_TRUE(VulkanImage::createFromNormalPixelsRGBA8(ctx_,pool_,pixels.data(),4,2,image,memory,view,&mips));
     EXPECT_EQ(mips,3u);
+    const auto metrics=ctx_.normalMipUploadMetrics();
+    EXPECT_EQ(metrics.uploads,1u); EXPECT_EQ(metrics.mipBytes,44u); EXPECT_EQ(metrics.largestMipChainBytes,44u);
+    EXPECT_GE(metrics.generationCpuMs,0); EXPECT_GE(metrics.transferHostMs,0);
     std::vector<VkBufferImageCopy> regions; std::vector<uint8_t> expected;
     for(uint32_t i=0;i<levels.size();++i) {
         VkBufferImageCopy region{}; region.bufferOffset=expected.size(); region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,i,0,1};
@@ -65,6 +68,7 @@ TEST_F(VulkanImageTest, NormalMipUploadFailureClearsHandles) {
     EXPECT_FALSE(VulkanImage::createFromNormalPixelsRGBA8(ctx_,invalid,pixels,1,1,image,memory,view));
     EXPECT_EQ(image,VK_NULL_HANDLE); EXPECT_EQ(memory,VK_NULL_HANDLE); EXPECT_EQ(view,VK_NULL_HANDLE);
     EXPECT_FALSE(VulkanImage::createFromNormalPixelsRGBA8(ctx_,pool_,nullptr,1,1,image,memory,view));
+    EXPECT_EQ(ctx_.normalMipUploadMetrics().uploads,0u);
 }
 
 TEST_F(VulkanImageTest, UploadWithUninitializedPoolLeavesOutputsNull) {

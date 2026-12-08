@@ -41,6 +41,18 @@ struct SwapChainSupportDetails {
 /// ownership remains with the caller.
 class VulkanContext {
 public:
+    struct NormalMipUploadMetrics {
+        uint64_t uploads=0, mipBytes=0, largestMipChainBytes=0;
+        double generationCpuMs=0, transferHostMs=0;
+    };
+    /// Successful uploads over this context's lifetime. Like command-pool uploads, callers
+    /// must serialize access. Frame-profiler resets do not reset these counters.
+    NormalMipUploadMetrics normalMipUploadMetrics() const { return normalMipMetrics_; }
+    void recordNormalMipUpload(uint64_t bytes, double generationCpuMs, double transferHostMs) const {
+        ++normalMipMetrics_.uploads; normalMipMetrics_.mipBytes+=bytes;
+        if(bytes>normalMipMetrics_.largestMipChainBytes) normalMipMetrics_.largestMipChainBytes=bytes;
+        normalMipMetrics_.generationCpuMs+=generationCpuMs; normalMipMetrics_.transferHostMs+=transferHostMs;
+    }
     VulkanContext() = default;
     VulkanContext(const VulkanContext&) = delete;
     VulkanContext& operator=(const VulkanContext&) = delete;
@@ -126,6 +138,7 @@ public:
     std::optional<uint32_t> findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags props) const;
 
 private:
+    mutable NormalMipUploadMetrics normalMipMetrics_;
     VkInstance               instance_            = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT debugMessenger_       = VK_NULL_HANDLE;
     VkPhysicalDevice         physicalDevice_       = VK_NULL_HANDLE;
