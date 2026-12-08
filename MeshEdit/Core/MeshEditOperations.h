@@ -200,6 +200,18 @@ namespace Phantom::MeshEdit {
 	// levels, an empty mesh, and a result of more than 1,000,000 faces.
 	bool subdivideMesh(const EditableMesh& in, int levels, bool smoothShading, EditableMesh& out, std::string* error = nullptr);
 
+	// The topology of subdivideMesh without any smoothing (levels 0..4; 0 is a copy): the shape is unchanged, only denser.
+	bool subdivideLinear(const EditableMesh& in, int levels, EditableMesh& out, std::string* error = nullptr);
+
+	// Drapes `part` over `target` along one of the part's local axes (0..5 = +x -x +y -y +z -z). Both meshes are placed by
+	// 12-float row-major 3x4 maps into a common (world) space, as transformMeshAffine. Each vertex moves along the world
+	// direction of the axis onto the first target surface seen from behind the part, then back by `offset` (world units)
+	// plus its depth behind the part's foremost vertex, so the part keeps its thickness. `cuts` linear subdivisions run
+	// first. Fails -- `out` untouched -- when any ray misses, a map is singular or the target has no faces.
+	bool projectOntoSurface(const EditableMesh& part, const EditableMesh& target, const std::array<float, 12>& partToWorld,
+	                        const std::array<float, 12>& targetToWorld, int axis, float offset, int cuts, EditableMesh& out,
+	                        std::string* error = nullptr);
+
 	// Mirrors the mesh across each flagged object-local plane in turn (x, then y, then z, so two axes give four copies).
 	// Vertices within `mergeDistance` of the plane are snapped onto it and shared with their mirror image, faces lying
 	// entirely in the plane (the half-model's cap) are removed so the two halves join, mirrored faces keep their corner

@@ -1413,7 +1413,8 @@ namespace {
 
 // One Catmull-Clark step. Every n-gon becomes n quads [corner', edge point, face point, previous edge point]; original vertex
 // ids survive (moved), new vertices are appended. Corner UVs are averaged inside each face, so seams stay seams.
-bool subdivideOnce(const EditableMesh& in, EditableMesh& out, std::string* error) {
+// `linear` keeps the same topology but moves nothing: new vertices are plain midpoints and face centres.
+bool subdivideOnce(const EditableMesh& in, EditableMesh& out, std::string* error, bool linear = false) {
 	using Key = std::pair<uint32_t, uint32_t>;
 	auto key = [](uint32_t a, uint32_t b) { return Key{ std::min(a, b), std::max(a, b) }; };
 	auto pos = [&](uint32_t id) { return in.findVertex(id)->pos; };
@@ -1446,7 +1447,7 @@ bool subdivideOnce(const EditableMesh& in, EditableMesh& out, std::string* error
 		std::array<double, 3> mid{ (double(a[0]) + b[0]) / 2, (double(a[1]) + b[1]) / 2, (double(a[2]) + b[2]) / 2 };
 		edgeMid[kv.first] = mid;
 		std::array<double, 3> p = mid;
-		if (kv.second.size() == 2)
+		if (!linear && kv.second.size() == 2)
 			for (int k = 0; k < 3; ++k) p[k] = (double(a[k]) + b[k] + facePoint[kv.second[0]][k] + facePoint[kv.second[1]][k]) / 4;
 		edgePoint[kv.first] = work.addVertex(float(p[0]), float(p[1]), float(p[2]));
 	}
@@ -1457,7 +1458,7 @@ bool subdivideOnce(const EditableMesh& in, EditableMesh& out, std::string* error
 		neighbours[kv.first.first].insert(kv.first.second);
 		neighbours[kv.first.second].insert(kv.first.first);
 	}
-	for (size_t i = 0; i < in.vertices.size(); ++i) {
+	for (size_t i = 0; !linear && i < in.vertices.size(); ++i) {
 		const uint32_t v = in.vertices[i].id;
 		const float* p = in.vertices[i].pos;
 		const auto& around = neighbours[v];
@@ -1512,6 +1513,23 @@ bool subdivideOnce(const EditableMesh& in, EditableMesh& out, std::string* error
 }
 
 } // namespace
+
+bool subdivideLinear(const EditableMesh& in, int levels, EditableMesh& out, std::string* error) {
+	if (levels < 0 || levels > 4) { fail(error, "cuts must be between 0 and 4"); return false; }
+	size_t projected = 0;
+	for (const auto& f : in.faces) projected += f.loop.size();
+	for (int i = 1; i < levels; ++i) projected *= 4;
+	if (levels > 0 && projected > 1000000) { fail(error, "the cut mesh would have more than 1,000,000 faces; use fewer cuts"); return false; }
+	EditableMesh current = in;
+	for (int i = 0; i < levels; ++i) {
+		EditableMesh next;
+		if (!subdivideOnce(current, next, error, true)) return false;
+		current = std::move(next);
+	}
+	current.revision = nextEditableRevision();
+	out = std::move(current);
+	return true;
+}
 
 bool subdivideMesh(const EditableMesh& in, int levels, bool smoothShading, EditableMesh& out, std::string* error) {
 	if (levels < 1 || levels > 4) { fail(error, "subdivision levels must be between 1 and 4"); return false; }
