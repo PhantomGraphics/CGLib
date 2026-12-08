@@ -131,6 +131,18 @@ struct Gen {
             L.push_back("float " + f0 + " = pow((" + in(0) + " - 1.0) / (" + in(0) + " + 1.0), 2.0);");
             L.push_back("float " + nv + " = clamp(dot(normalize(" + in(1) + "), normalize(cam.camPos - fragPos)), 0.0, 1.0);");
             L.push_back("float " + v("Fac") + " = " + f0 + " + (1.0 - " + f0 + ") * pow(1.0 - " + nv + ", 5.0);");
+        } else if (t == "Position") {
+            L.push_back("vec3 " + v("Position") + " = fragPos;");
+        } else if (t == "SurfaceNormal") {
+            L.push_back("vec3 " + v("Normal") + " = normalize(tbn[2]);");
+        } else if (t == "SmoothStep") {
+            // Not GLSL smoothstep(): that is undefined for Edge0 >= Edge1. Here a reversed pair falls and an equal pair is a step.
+            const std::string tv = "n" + std::to_string(n.id) + "_t";
+            const std::string dv = "n" + std::to_string(n.id) + "_d";
+            L.push_back("float " + dv + " = " + in(2) + " - " + in(1) + ";");
+            L.push_back("float " + tv + " = abs(" + dv + ") > 1e-6 ? clamp((" + in(0) + " - " + in(1) + ") / " + dv +
+                        ", 0.0, 1.0) : step(" + in(1) + ", " + in(0) + ");");
+            L.push_back("float " + v("Result") + " = " + tv + " * " + tv + " * (3.0 - 2.0 * " + tv + ");");
         } else if (t == "SurfaceOutput") {
             L.push_back("s.baseColor = " + in(0) + ";");
             L.push_back("s.metallic = clamp(" + in(1) + ", 0.0, 1.0);");

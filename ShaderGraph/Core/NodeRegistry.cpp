@@ -82,7 +82,7 @@ SocketDef D(const char* name, SocketType t, Vec4f def) {
 
 const std::vector<std::string> kTypes = {
     "Float", "Color", "Vector", "UV", "ImageTexture", "Add", "Multiply", "Mix", "Clamp",
-    "Split", "Combine", "ToColor", "ToVector", "NormalMap", "Checker", "Noise", "Fresnel", "SurfaceOutput"};
+    "Split", "Combine", "ToColor", "ToVector", "NormalMap", "Checker", "Noise", "Fresnel", "Position", "SurfaceNormal", "SmoothStep", "SurfaceOutput"};
 
 // Data type of the generic math nodes (Add / Multiply / Mix).
 bool mathType(const Node& n, SocketType& t, std::string& err) {
@@ -172,6 +172,14 @@ bool resolveSignature(const Node& n, NodeSignature& o, std::string& err) {
         o.inputs = {D("IOR", SocketType::Float, {1.45f, 0, 0, 0}),
                     S("Normal", SocketType::Normal)};  // unconnected -> geometric normal
         o.outputs = {S("Fac", SocketType::Float)};
+    } else if (t == "Position") {
+        o.outputs = {S("Position", SocketType::Vec3)};  // world space
+    } else if (t == "SurfaceNormal") {
+        o.outputs = {S("Normal", SocketType::Vec3)};  // world-space geometric normal, Vec3 so that Split accepts it
+    } else if (t == "SmoothStep") {
+        o.inputs = {D("Value", SocketType::Float, {0, 0, 0, 0}), D("Edge0", SocketType::Float, {0, 0, 0, 0}),
+                    D("Edge1", SocketType::Float, {1, 0, 0, 0})};
+        o.outputs = {S("Result", SocketType::Float)};
     } else if (t == "SurfaceOutput") {
         o.inputs = {D("BaseColor", SocketType::Color, {0.8f, 0.8f, 0.8f, 0}),
                     D("Metallic", SocketType::Float, {0, 0, 0, 0}),

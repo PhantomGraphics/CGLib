@@ -412,6 +412,22 @@ TEST(ShaderGraphJson, RejectsBadInput) {
 // ---- Phase 0: runtime compile + mesh surface fragment ABI ------------------------
 
 #include "../Core/RuntimeCompiler.h"
+TEST(ShaderGraphCompile, TerrainInputsReadWorldPositionAndGeometricNormal) {
+    Graph g;
+    g.nodes = {mk(1, "Position"), mk(2, "SurfaceNormal"), mk(3, "Split"), mk(4, "Split"), mk(5, "SmoothStep"),
+               mk(6, "SurfaceOutput")};
+    g.links = {lk(1, "Position", 3, "Vector"), lk(2, "Normal", 4, "Vector"), lk(3, "Y", 5, "Value"),
+               lk(5, "Result", 6, "Roughness"), lk(4, "Y", 6, "Metallic")};
+    const CompileResult r = compileGraph(g);
+    ASSERT_TRUE(r.ok) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    EXPECT_NE(r.glsl.find("n1_Position = fragPos;"), std::string::npos) << r.glsl;
+    EXPECT_NE(r.glsl.find("n2_Normal = normalize(tbn[2]);"), std::string::npos) << r.glsl;
+    EXPECT_NE(r.glsl.find("abs(n5_d) > 1e-6"), std::string::npos) << "equal edges must not divide by zero";
+
+    // Edges are UBO slots: moving the snow line keeps the pipeline.
+    g.findNode(5)->params["Edge0"] = 3.0;
+    EXPECT_EQ(compileGraph(g).cacheKey, r.cacheKey);
+}
 
 namespace {
 
@@ -440,14 +456,17 @@ TEST(ShaderGraphRuntime, EveryNodeTypeCompiles) {
                mk(6, "Split"), mk(7, "Clamp"), mk(8, "Combine"), mk(9, "ToColor"), mk(10, "Mix", {{"Type", "Vec2"}}),
                mk(11, "SurfaceOutput"), mk(12, "Vector", {{"Vector", {1, 2, 3}}}), mk(13, "Float", {{"Value", 0.7}}),
                mk(14, "Add", {{"Type", "Float"}}), mk(15, "Color"), mk(16, "ToVector"), mk(17, "Add", {{"Type", "Vec2"}}),
-               mk(18, "Split"), mk(19, "Checker"), mk(20, "Noise"), mk(21, "Fresnel")};
+               mk(18, "Split"), mk(19, "Checker"), mk(20, "Noise"), mk(21, "Fresnel"),
+               mk(22, "Position"), mk(23, "SurfaceNormal"), mk(24, "Split"), mk(25, "Split"), mk(26, "SmoothStep")};
     g.links = {lk(1, "UV", 2, "UV"), lk(2, "Color", 3, "A"), lk(3, "Result", 11, "BaseColor"),
                lk(4, "Color", 5, "Color"), lk(5, "Normal", 11, "Normal"), lk(12, "Vector", 6, "Vector"),
                lk(6, "X", 7, "Value"), lk(7, "Result", 14, "A"), lk(13, "Value", 14, "B"),
                lk(14, "Result", 11, "Roughness"), lk(6, "Y", 8, "X"), lk(8, "Vector", 9, "Vector"),
                lk(9, "Color", 3, "B"), lk(15, "Color", 16, "Color"), lk(16, "Vector", 18, "Vector"),
                lk(18, "Z", 11, "Metallic"), lk(1, "UV", 17, "A"), lk(17, "Result", 10, "A"), lk(10, "Result", 2, "UV"),
-               lk(19, "Fac", 7, "Min"), lk(20, "Fac", 8, "Z"), lk(21, "Fac", 7, "Max")};
+               lk(19, "Fac", 7, "Min"), lk(20, "Fac", 8, "Z"), lk(21, "Fac", 7, "Max"),
+               lk(22, "Position", 24, "Vector"), lk(23, "Normal", 25, "Vector"), lk(24, "Y", 26, "Value"),
+               lk(25, "Y", 26, "Edge0"), lk(26, "Result", 8, "Y")};
     // 10/17 feed the first texture's UV -> exercise Vec2 paths; (1,UV)->(2,UV) was replaced below
     g.links.erase(g.links.begin());
     const CompileResult r = compileGraph(g);
