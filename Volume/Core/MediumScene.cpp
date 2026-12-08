@@ -47,11 +47,12 @@ bool blocked(const MediumScene& s,const V3& o,const V3& d,float distance) {
     }
     return false;
 }
-float transmittance(const MediumScene& s,const V3& o,const V3& d,float distance,const MediumMarch& p,bool& cap,bool opaqueShadow) {
+float transmittance(const MediumScene& s,const V3& o,const V3& d,float distance,const MediumMarch& p,bool& cap,bool opaqueShadow,const std::atomic<bool>* cancel=nullptr) {
     if(opaqueShadow&&blocked(s,o,d,distance))return 0;
     float start,end;if(!interval(s,o,d,distance,start,end))return 1;
     float tau=0,t=start;
     for(uint32_t i=0;i<p.maxSteps&&t<end;++i) {
+        if(cancel&&cancel->load()){cap=true;return 1;}
         float ds=std::min(p.shadowStep,end-t);if(t+ds<=t){cap=true;return 1;}
         V3 x=o+d*(t+ds*.5f);float sigma=0;for(const auto& m:s.media)sigma+=sample(s,m,x);
         tau+=sigma*ds;t+=ds;
@@ -101,7 +102,10 @@ MediumRay MediumScene::rayFromDepth(const M4& inverse,const V3& eye,float u,floa
     V4 q=inverse*V4(u*2-1,v*2-1,depth,1);V3 delta=V3(q)/q.w-eye;
     return {V4(eye,glm::length(delta)),V4(glm::normalize(delta),0)};
 }
-MediumSample MediumScene::integrate(const MediumRay& ray,const MediumMarch& p) const {
+float MediumScene::transmission(const MediumRay& ray,const MediumMarch& p,bool& incomplete,const std::atomic<bool>* cancel) const {
+    return transmittance(*this,V3(ray.originDistance),V3(ray.direction),ray.originDistance.w,p,incomplete,false,cancel);
+}
+MediumSample MediumScene::integrate(const MediumRay& ray,const MediumMarch& p,const Occluded& occluded,const std::atomic<bool>* cancel) const {
     MediumSample out;bool cap=false;
     V3 o(ray.originDistance),d(ray.direction);
     if(!finite(ray.originDistance)||ray.originDistance.w<0||!finite(d)||std::abs(glm::length(d)-1)>1e-4f){out.status.y=1;return out;}
@@ -110,6 +114,7 @@ MediumSample MediumScene::integrate(const MediumRay& ray,const MediumMarch& p) c
     uint32_t steps=0;
     std::vector<float> sigmas(media.size());
     for(;steps<p.maxSteps&&t<end;++steps) {
+        if(cancel&&cancel->load()){cap=true;break;}
         float ds=std::min(p.step,end-t);if(t+ds<=t){cap=true;break;}
         V3 x=o+d*(t+ds*.5f),source(0);float sigma=0;
         for(size_t i=0;i<media.size();++i){const auto& m=media[i];float s=sample(*this,m,x);sigmas[i]=s;sigma+=s;source+=V3(s*m.optical.z*p.ambient);}
@@ -124,7 +129,8 @@ MediumSample MediumScene::integrate(const MediumRay& ray,const MediumMarch& p) c
                     attenuation*=width>0?std::clamp((c-light.cone.y)/width,0.f,1.f):(c>=light.cone.x?1.f:0.f);}
             }
             if(attenuation<=0)continue;
-            float visibility=transmittance(*this,x,toLight,distance,p,cap,light.cone.z==0);
+            if(light.cone.z==0&&occluded&&occluded(x,toLight,distance))continue;
+            float visibility=transmittance(*this,x,toLight,distance,p,cap,light.cone.z==0,cancel);
             V3 Li=V3(light.colorIntensity)*(light.colorIntensity.w*attenuation*visibility);
             for(size_t i=0;i<media.size();++i)source+=Li*(sigmas[i]*media[i].optical.z*VolumeScattering::henyeyGreenstein(glm::dot(toLight,d),media[i].optical.w));
         }

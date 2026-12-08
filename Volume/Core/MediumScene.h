@@ -5,6 +5,8 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <functional>
+#include <atomic>
 
 namespace Phantom::Volume {
 // CPU/GPU data contract. All rays use WORLD distances, including inverse-transformed rays.
@@ -52,7 +54,11 @@ public:
     bool addShared(size_t source, const Math::Matrix4df& gridToWorld,
                    const Math::Vector4df& optical, std::string& error);
     bool validate(const MediumMarch& march, std::string& error) const;
-    MediumSample integrate(const MediumRay& ray, const MediumMarch& march) const;
+    using Occluded = std::function<bool(const Math::Vector3df&,const Math::Vector3df&,float)>;
+    MediumSample integrate(const MediumRay& ray, const MediumMarch& march,
+        const Occluded& occluded = {}, const std::atomic<bool>* cancel = nullptr) const;
+    float transmission(const MediumRay& ray,const MediumMarch& march,bool& incomplete,
+        const std::atomic<bool>* cancel = nullptr) const;
     static MediumRay rayFromDepth(const Math::Matrix4df& inverseViewProjection,
         const Math::Vector3df& eye, float u, float v, float depth);
 };
