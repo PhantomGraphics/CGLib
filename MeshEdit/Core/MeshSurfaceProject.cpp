@@ -63,18 +63,30 @@ bool projectOntoSurface(const EditableMesh& part, const EditableMesh& target, co
 
 	const glm::mat4 toLocal = glm::inverse(toWorld);
 	size_t misses = 0;
+	glm::vec3 missLo(std::numeric_limits<float>::max()), missHi(-std::numeric_limits<float>::max());
 	for (size_t i = 0; i < points.size(); ++i) {
 		const glm::vec3 origin = points[i] - dir * reach;
 		float t = 0.f;
 		uint32_t face = 0;
-		if (!bvh.closest(origin, dir, 0.f, reach * 3.f, t, face, false)) { ++misses; continue; }
+		if (!bvh.closest(origin, dir, 0.f, reach * 3.f, t, face, false)) { ++misses; missLo = glm::min(missLo, points[i]); missHi = glm::max(missHi, points[i]); continue; }
 		const float behind = front - glm::dot(points[i], dir);
 		const glm::vec3 moved = origin + dir * (t - offset - behind);
 		const glm::vec3 back = glm::vec3(toLocal * glm::vec4(moved, 1.f));
 		for (int k = 0; k < 3; ++k) work.vertices[i].pos[k] = back[k];
 	}
-	if (misses > 0)
-		return refuse(error, std::to_string(misses) + " of " + std::to_string(points.size()) + " vertices miss the target");
+	if (misses > 0) {
+		// The ranges tell the caller where to move the part or which axis to try.
+		glm::vec3 targetLo(std::numeric_limits<float>::max()), targetHi(-std::numeric_limits<float>::max());
+		for (const auto& t : triangles)
+			for (const glm::vec3& p : { t.a, t.b, t.c }) { targetLo = glm::min(targetLo, p); targetHi = glm::max(targetHi, p); }
+		const auto range = [](const glm::vec3& a, const glm::vec3& b) {
+			char text[192];
+			std::snprintf(text, sizeof(text), "x %.3g..%.3g, y %.3g..%.3g, z %.3g..%.3g", a.x, b.x, a.y, b.y, a.z, b.z);
+			return std::string(text);
+		};
+		return refuse(error, std::to_string(misses) + " of " + std::to_string(points.size()) + " vertices miss the target (missed: "
+			+ range(missLo, missHi) + "; target: " + range(targetLo, targetHi) + "; world coordinates)");
+	}
 
 	// Stored normals describe the flat part: smoothed surfaces are recomputed, faceted ones stay faceted.
 	std::vector<uint32_t> smooth;
