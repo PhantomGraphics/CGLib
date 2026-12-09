@@ -178,6 +178,7 @@ function(phantom_add_geometrynode_core)
         ${CGLIB_ROOT}/GeometryNode/Core/Field.cpp
         ${CGLIB_ROOT}/GeometryNode/Core/FieldNodes.cpp
         ${CGLIB_ROOT}/GeometryNode/Core/GraphJson.cpp
+        ${CGLIB_ROOT}/GeometryNode/Core/LoftNodes.cpp
     )
     target_include_directories(GeometryNodeCore PUBLIC ${REPO_ROOT})
     target_link_libraries(GeometryNodeCore PRIVATE MathCore)

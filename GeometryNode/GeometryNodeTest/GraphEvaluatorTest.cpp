@@ -1,6 +1,8 @@
 #include "gtest/gtest.h"
 
 #include <atomic>
+#include <map>
+#include <tuple>
 
 #include "../Core/GeometryOps.h"
 #include "../Core/GraphEvaluator.h"
@@ -386,4 +388,104 @@ TEST(Spray, RejectsInvalidAndOversizedSettings) {
     setParam(*g.findNode(spray), "Rate", 100.f);
     setParam(*g.findNode(spray), "Lifetime", 0.f);
     EXPECT_FALSE(evaluateGraph(g, reg(), EvalContext{}).success);
+}
+
+namespace {
+struct LoftGraph {
+    Graph g;
+    NodeId loft = 0;
+    std::vector<NodeId> sections;
+};
+// Sections are given as (x, width), connected in the given order.
+LoftGraph loftGraph(const std::vector<std::pair<float, float>>& stations) {
+    LoftGraph l;
+    for (const auto& [x, width] : stations) {
+        const NodeId id = addNode(l.g, "Section").id;
+        setParam(*l.g.findNode(id), "Center", Vec3{x, 0, 0});
+        setParam(*l.g.findNode(id), "Width", width);
+        l.sections.push_back(id);
+    }
+    l.loft = addNode(l.g, "Loft").id;
+    for (const NodeId id : l.sections) addLink(l.g, id, "Geometry", l.loft, "Sections");
+    const NodeId output = addNode(l.g, "Output").id;
+    addLink(l.g, l.loft, "Geometry", output, "Geometry");
+    return l;
+}
+double signedVolume(const Mesh& m) {
+    double v = 0;
+    for (size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+        const Vec3 a = m.positions[m.indices[i]], b = m.positions[m.indices[i + 1]], c = m.positions[m.indices[i + 2]];
+        v += (double(a.x) * (double(b.y) * c.z - double(b.z) * c.y) - double(a.y) * (double(b.x) * c.z - double(b.z) * c.x) +
+              double(a.z) * (double(b.x) * c.y - double(b.y) * c.x)) / 6.0;
+    }
+    return v;
+}
+// Every directed edge has exactly one opposite once coincident positions are welded.
+bool closedAndOriented(const Mesh& m) {
+    std::map<std::tuple<float, float, float>, uint32_t> welded;
+    std::vector<uint32_t> id;
+    for (const Vec3& p : m.positions) id.push_back(welded.emplace(std::make_tuple(p.x, p.y, p.z), uint32_t(welded.size())).first->second);
+    std::map<std::pair<uint32_t, uint32_t>, int> edges;
+    for (size_t i = 0; i + 2 < m.indices.size(); i += 3)
+        for (int k = 0; k < 3; ++k) ++edges[{id[m.indices[i + k]], id[m.indices[i + (k + 1) % 3]]}];
+    for (const auto& [edge, count] : edges)
+        if (count != 1 || edges.count({edge.second, edge.first}) != 1) return false;
+    return !edges.empty();
+}
+}  // namespace
+
+TEST(Loft, MakesAClosedOutwardBody) {
+    LoftGraph l = loftGraph({{0, 1}, {1, 2}, {3, 1}});
+    const auto r = evaluateGraph(l.g, reg(), EvalContext{});
+    ASSERT_TRUE(r.success) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
+    EXPECT_TRUE(closedAndOriented(*r.geometry));
+    EXPECT_GT(signedVolume(*r.geometry), 0);
+    const Bounds b = computeBounds(*r.geometry);
+    EXPECT_FLOAT_EQ(b.min.x, 0);
+    EXPECT_FLOAT_EQ(b.max.x, 3);
+}
+
+TEST(Loft, OrdersSectionsByPositionNotByConnection) {
+    const auto a = evaluateGraph(loftGraph({{0, 1}, {1, 2}, {3, 1}}).g, reg(), EvalContext{});
+    const auto b = evaluateGraph(loftGraph({{3, 1}, {0, 1}, {1, 2}}).g, reg(), EvalContext{});
+    ASSERT_TRUE(a.success);
+    ASSERT_TRUE(b.success);
+    EXPECT_EQ(a.geometry->positions, b.geometry->positions);
+    EXPECT_EQ(a.geometry->indices, b.geometry->indices);
+}
+
+TEST(Loft, SmoothInterpolationDoesNotOvershootTheSections) {
+    LoftGraph l = loftGraph({{0, 1}, {0.2f, 3}, {4, 3}, {5, 2}});
+    const auto r = evaluateGraph(l.g, reg(), EvalContext{});
+    ASSERT_TRUE(r.success);
+    const Bounds b = computeBounds(*r.geometry);
+    EXPECT_NEAR(b.max.z, 1.5f, 1.0e-5f);
+    EXPECT_NEAR(b.min.z, -1.5f, 1.0e-5f);
+}
+
+TEST(Loft, MirroredSectionStillFacesOutward) {
+    LoftGraph l = loftGraph({{0, 1}, {1, 1}});
+    const NodeId mirror = addNode(l.g, "TransformGeometry").id;
+    setParam(*l.g.findNode(mirror), "Scale", Vec3{1, 1, -1});
+    l.g.links.erase(l.g.links.begin());
+    addLink(l.g, l.sections[0], "Geometry", mirror, "Geometry");
+    addLink(l.g, mirror, "Geometry", l.loft, "Sections");
+    const auto r = evaluateGraph(l.g, reg(), EvalContext{});
+    ASSERT_TRUE(r.success);
+    EXPECT_GT(signedVolume(*r.geometry), 0);
+}
+
+TEST(Loft, RejectsBadInput) {
+    EXPECT_FALSE(evaluateGraph(loftGraph({{0, 1}}).g, reg(), EvalContext{}).success);
+    EXPECT_FALSE(evaluateGraph(loftGraph({{0, 1}, {0, 2}}).g, reg(), EvalContext{}).success);
+    EXPECT_FALSE(evaluateGraph(loftGraph({{0, 1}, {1, 0}}).g, reg(), EvalContext{}).success);
+
+    LoftGraph mismatch = loftGraph({{0, 1}, {1, 1}});
+    setParam(*mismatch.g.findNode(mismatch.sections[1]), "Segments", int32_t(16));
+    EXPECT_FALSE(evaluateGraph(mismatch.g, reg(), EvalContext{}).success);
+
+    LoftGraph faces = loftGraph({{0, 1}, {1, 1}});
+    const NodeId box = addNode(faces.g, "Box").id;
+    addLink(faces.g, box, "Geometry", faces.loft, "Sections");
+    EXPECT_FALSE(evaluateGraph(faces.g, reg(), EvalContext{}).success);
 }

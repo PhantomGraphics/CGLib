@@ -2,6 +2,7 @@
 
 #include "FieldNodes.h"
 #include "GeometryOps.h"
+#include "LoftNodes.h"
 #include "../../Effects/WaterSurface/WaterSurfaceReference.h"
 
 namespace Phantom::GeometryNode {
@@ -520,6 +521,7 @@ NodeRegistry makeBuiltin() {
         r.add(std::move(d));
     }
     registerFieldNodes(r);
+    registerLoftNodes(r);
     return r;
 }
 
