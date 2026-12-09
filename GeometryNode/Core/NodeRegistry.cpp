@@ -87,6 +87,58 @@ void NodeEvalContext::fail(DiagCode code, std::string message, std::string socke
     diagnostics_.push_back(std::move(d));
 }
 
+// --- Host motion and water, shared by Spray and Wake ---------------------------
+
+namespace {
+
+// The emitter's affine matrix at a frame: linear between the samples, held outside them. Identity without a path.
+std::array<double, 16> emitterMatrixAt(const EvalContext& eval, double frame) {
+    std::array<double, 16> matrix{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    if (!eval.emitterMatrices || eval.emitterCount == 0) return matrix;
+    const double at = std::clamp(frame - eval.emitterFirstFrame, 0.0, double(eval.emitterCount - 1));
+    const size_t i = static_cast<size_t>(at), j = std::min(i + 1, eval.emitterCount - 1);
+    const double f = at - double(i);
+    for (int k = 0; k < 16; ++k)
+        matrix[k] = eval.emitterMatrices[i * 16 + k] * (1 - f) + eval.emitterMatrices[j * 16 + k] * f;
+    return matrix;
+}
+
+// Row major inverse of the 3x3 part of a column major matrix; false when it is singular.
+bool invertLinear(const std::array<double, 16>& matrix, double (&inverse)[9]) {
+    auto a = [&matrix](int row, int col) { return matrix[col * 4 + row]; };
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 3; ++col)
+            inverse[row * 3 + col] = a((col + 1) % 3, (row + 1) % 3) * a((col + 2) % 3, (row + 2) % 3)
+                - a((col + 1) % 3, (row + 2) % 3) * a((col + 2) % 3, (row + 1) % 3);
+    const double det = a(0, 0) * inverse[0] + a(0, 1) * inverse[3] + a(0, 2) * inverse[6];
+    if (!std::isfinite(det) || std::abs(det) < 1e-12) return false;
+    for (double& v : inverse) v /= det;
+    return true;
+}
+
+// World height of the host water under (x, z), on the same triangles the water grid draws; false outside it.
+bool waterHeightAt(const EvalContext& eval, double x, double z, double& height) {
+    const int n = eval.waterResolution;
+    const float* m = eval.waterMatrix;
+    if (!eval.waterHeights || !m || n < 2 || !(eval.waterWidth > 0) || !(eval.waterDepth > 0)) return false;
+    const double scale2 = double(m[0]) * m[0] + double(m[2]) * m[2];
+    if (!(scale2 > 0)) return false;
+    const double dx = x - m[12], dz = z - m[14];
+    const double fx = ((m[0] * dx + m[2] * dz) / scale2 / eval.waterWidth + .5) * (n - 1);
+    const double fz = ((m[8] * dx + m[10] * dz) / scale2 / eval.waterDepth + .5) * (n - 1);
+    if (!(fx >= -1e-5 && fz >= -1e-5 && fx <= n - 1 + 1e-5 && fz <= n - 1 + 1e-5)) return false;
+    const int cx = std::clamp(int(std::floor(fx)), 0, n - 2), cz = std::clamp(int(std::floor(fz)), 0, n - 2);
+    const double u = std::clamp(fx - cx, 0.0, 1.0), v = std::clamp(fz - cz, 0.0, 1.0);
+    const double h00 = eval.waterHeights[cz * n + cx], h10 = eval.waterHeights[cz * n + cx + 1];
+    const double h01 = eval.waterHeights[(cz + 1) * n + cx], h11 = eval.waterHeights[(cz + 1) * n + cx + 1];
+    const double local = u + v <= 1 ? h00 + (h10 - h00) * u + (h01 - h00) * v
+                                    : h11 + (h01 - h11) * (1 - u) + (h10 - h11) * (1 - v);
+    height = m[13] + local * std::sqrt(scale2);
+    return true;
+}
+
+}  // namespace
+
 // --- NodeDefinition / NodeRegistry --------------------------------------------
 
 const SocketDef* NodeDefinition::findInput(const std::string& id) const {
@@ -488,28 +540,12 @@ NodeRegistry makeBuiltin() {
             if (space != 0 && space != 1) { c.fail(DiagCode::InvalidParameter, "Spray: space must be 0 (follow emitter) or 1 (world)"); return; }
             const EvalContext& eval = c.eval();
             const bool world = space == 1 && eval.emitterMatrices && eval.emitterCount > 0;
-            // The emitter's affine matrix at a frame: linear between the samples, held outside them.
-            auto emitterAt = [&eval](double frame) {
-                const double at = std::clamp(frame - eval.emitterFirstFrame, 0.0, double(eval.emitterCount - 1));
-                const size_t i = static_cast<size_t>(at), j = std::min(i + 1, eval.emitterCount - 1);
-                const double f = at - double(i);
-                std::array<double, 16> matrix{};
-                for (int k = 0; k < 16; ++k)
-                    matrix[k] = eval.emitterMatrices[i * 16 + k] * (1 - f) + eval.emitterMatrices[j * 16 + k] * f;
-                return matrix;
-            };
+            auto emitterAt = [&eval](double frame) { return emitterMatrixAt(eval, frame); };
             std::array<double, 16> now{};
             double inverse[9] = {};   // row major inverse of the 3x3 part of `now`
             if (world) {
                 now = emitterAt(eval.frame);
-                auto a = [&now](int row, int col) { return now[col * 4 + row]; };
-                for (int row = 0; row < 3; ++row)
-                    for (int col = 0; col < 3; ++col)
-                        inverse[row * 3 + col] = a((col + 1) % 3, (row + 1) % 3) * a((col + 2) % 3, (row + 2) % 3)
-                            - a((col + 1) % 3, (row + 2) % 3) * a((col + 2) % 3, (row + 1) % 3);
-                const double det = a(0, 0) * inverse[0] + a(0, 1) * inverse[3] + a(0, 2) * inverse[6];
-                if (!std::isfinite(det) || std::abs(det) < 1e-12) { c.fail(DiagCode::InvalidParameter, "Spray: World space needs an emitter with a non-zero scale"); return; }
-                for (double& v : inverse) v /= det;
+                if (!invertLinear(now, inverse)) { c.fail(DiagCode::InvalidParameter, "Spray: World space needs an emitter with a non-zero scale"); return; }
             }
             Mesh m;
             m.positions.reserve(size_t(count) * 6);
@@ -559,6 +595,111 @@ NodeRegistry makeBuiltin() {
                     m.normals.push_back(corner);
                 }
                 for (const uint32_t index : faces) m.indices.push_back(base + index);
+            }
+            c.setOutput("Geometry", GeometryPtr(std::make_shared<const Mesh>(std::move(m))));
+        };
+        r.add(std::move(d));
+    }
+    {
+        NodeDefinition d;
+        d.typeId = "Wake";
+        d.displayName = "Wake";
+        d.category = "Effects";
+        d.description = "Foam ribbon left along the path the object has travelled (needs the host's emitter path). It widens and breaks up with age, and a slow or resting object leaves none. With a host water surface every vertex rides it. The vertex count is constant; hidden cells have zero size.";
+        d.inputs = {sock("Width", "Width at the object", SocketType::Float, .8f),
+            sock("Growth", "Widening (per second)", SocketType::Float, .6f),
+            sock("Lifetime", "Lifetime (seconds)", SocketType::Float, 4.f),
+            sock("Speed", "Full foam speed", SocketType::Float, 2.f),
+            sock("Segments", "Segments along", SocketType::Int, int32_t(64)),
+            sock("Across", "Cells across", SocketType::Int, int32_t(6)),
+            sock("Seed", "Seed", SocketType::Int, int32_t(0))};
+        d.outputs = {sock("Geometry", "Geometry", SocketType::Geometry)};
+        d.evaluate = [](NodeEvalContext& c) {
+            const double width = c.getFloat("Width"), growth = c.getFloat("Growth"), life = c.getFloat("Lifetime"), full = c.getFloat("Speed");
+            const int32_t segments = c.getInt("Segments"), across = c.getInt("Across");
+            const EvalContext& eval = c.eval();
+            auto in = [](double v, double lo, double hi) { return std::isfinite(v) && v >= lo && v <= hi; };
+            if (!in(width, 0, 1000) || !in(growth, 0, 1000) || !in(life, .05, 60) || !in(full, .001, 10000) || segments < 4 || segments > 256 ||
+                across < 1 || across > 32 || !std::isfinite(eval.frame) || !std::isfinite(eval.fps) || eval.fps <= 0) {
+                c.fail(DiagCode::InvalidParameter, "Wake: invalid width, growth, lifetime (0.05..60), speed, segments (4..256) or across (1..32)"); return;
+            }
+            const uint64_t cells = uint64_t(segments + 1) * uint64_t(across);
+            if (cells > 4096) { c.fail(DiagCode::LimitExceeded, "Wake: (segments + 1) * across exceeds 4096 cells"); return; }
+            if (cells * 6 > c.limits().maxIndices || cells * 4 > c.limits().maxVertices) {
+                c.fail(DiagCode::LimitExceeded, "Wake: result exceeds the resource limits"); return;
+            }
+            const bool moving = eval.emitterMatrices && eval.emitterCount > 0;
+            std::array<double, 16> now{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+            double inverse[9] = {1,0,0, 0,1,0, 0,0,1};
+            if (moving) {
+                now = emitterMatrixAt(eval, eval.frame);
+                if (!invertLinear(now, inverse)) { c.fail(DiagCode::InvalidParameter, "Wake: needs an object with a non-zero scale"); return; }
+            }
+            const double time = eval.frame / eval.fps, dt = life / segments;
+            const double newest = std::floor(time / dt + 1e-6);
+            const uint64_t seed = (uint64_t(c.seed()) << 32) ^ uint32_t(c.getInt("Seed"));
+
+            // One cross section of the ribbon at a past time: its centre and the half width vector to its +side.
+            struct Section { double centre[3]; double side[2]; double speed; };
+            auto sectionAt = [&](double t) {
+                Section s{};
+                const std::array<double, 16> m = emitterMatrixAt(eval, t * eval.fps);
+                for (int k = 0; k < 3; ++k) s.centre[k] = m[12 + k];
+                const std::array<double, 16> a = emitterMatrixAt(eval, (t - .5 * dt) * eval.fps);
+                const std::array<double, 16> b = emitterMatrixAt(eval, std::min(t + .5 * dt, time) * eval.fps);
+                const double x = b[12] - a[12], z = b[14] - a[14], length = std::sqrt(x * x + z * z);
+                const double span = std::min(t + .5 * dt, time) - (t - .5 * dt);
+                s.speed = span > 0 ? length / span : 0;
+                const double half = .5 * (width + growth * std::max(0.0, time - t));
+                if (length > 1e-9) { s.side[0] = -z / length * half; s.side[1] = x / length * half; }
+                return s;
+            };
+
+            Mesh m;
+            m.positions.reserve(size_t(cells) * 4);
+            m.normals.reserve(size_t(cells) * 4);
+            m.indices.reserve(size_t(cells) * 6);
+            Vec3 up{0.f, 1.f, 0.f};
+            if (moving) {   // world +Y as a normal in the object's space
+                const double n[3] = {now[1], now[5], now[9]};
+                const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                up = {float(n[0] / length), float(n[1] / length), float(n[2] / length)};
+            }
+            for (int32_t row = 0; row <= segments; ++row) {
+                const double knot = newest - row;
+                const double older = std::max(knot * dt, time - life), younger = std::min((knot + 1) * dt, time);
+                const bool live = moving && younger > older;
+                Section a{}, b{};
+                if (live) { a = sectionAt(older); b = sectionAt(younger); }
+                const double age = live ? std::max(0.0, time - (older + younger) * .5) : life;
+                const double speed = live ? .5 * (a.speed + b.speed) : 0;
+                const double coverage = std::clamp(speed / full, 0.0, 1.0) * std::clamp(1 - age / life, 0.0, 1.0);
+                for (int32_t column = 0; column < across; ++column) {
+                    const double u0 = 2.0 * column / across - 1, u1 = 2.0 * (column + 1) / across - 1;
+                    // SplitMix64 of (seed, birth segment, column): the same cell stays the same while the timeline plays.
+                    uint64_t z = seed * 0x9E3779B97F4A7C15ull + uint64_t(int64_t(knot)) * 64u + uint64_t(column) + 0x9E3779B97F4A7C15ull;
+                    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+                    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+                    const double random = double((z ^ (z >> 31)) >> 11) * (1.0 / 9007199254740992.0);
+                    const bool shown = live && random < coverage * (1 - .5 * std::abs(.5 * (u0 + u1)));
+                    const uint32_t base = static_cast<uint32_t>(m.positions.size());
+                    const Section* sections[4] = {&a, &a, &b, &b};
+                    const double us[4] = {u0, u1, u1, u0};
+                    for (int corner = 0; corner < 4; ++corner) {
+                        double p[3] = {0, 0, 0};
+                        if (shown) {
+                            const Section& s = *sections[corner];
+                            double q[3] = {s.centre[0] + s.side[0] * us[corner], s.centre[1], s.centre[2] + s.side[1] * us[corner]};
+                            double surface = 0;
+                            if (waterHeightAt(eval, q[0], q[2], surface)) q[1] = surface + eval.waterLift;
+                            for (int k = 0; k < 3; ++k) q[k] -= now[12 + k];
+                            for (int k = 0; k < 3; ++k) p[k] = inverse[k * 3] * q[0] + inverse[k * 3 + 1] * q[1] + inverse[k * 3 + 2] * q[2];
+                        }
+                        m.positions.push_back({float(p[0]), float(p[1]), float(p[2])});
+                        m.normals.push_back(up);
+                    }
+                    for (const uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(base + index);
+                }
             }
             c.setOutput("Geometry", GeometryPtr(std::make_shared<const Mesh>(std::move(m))));
         };

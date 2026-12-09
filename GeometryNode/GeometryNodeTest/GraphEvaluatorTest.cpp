@@ -437,6 +437,100 @@ TEST(Spray, WorldSpaceRejectsAFlatEmitterAndUnknownSpace) {
     EXPECT_FALSE(evaluateGraph(g, reg(), EvalContext{}).success);
 }
 
+namespace {
+Graph wakeGraph(NodeId& wake) {
+    Graph g;
+    wake = addNode(g, "Wake").id;
+    const auto output = addNode(g, "Output").id;
+    addLink(g, wake, "Geometry", output, "Geometry");
+    return g;
+}
+// Min and max of the corners of the cells that are shown (hidden cells have zero size).
+struct Extent { float min[3] = {1e9f, 1e9f, 1e9f}, max[3] = {-1e9f, -1e9f, -1e9f}; int cells = 0; };
+Extent shownExtent(const Mesh& m) {
+    Extent e;
+    for (size_t i = 0; i + 3 < m.positions.size(); i += 4) {
+        if (m.positions[i] == m.positions[i + 2]) continue;
+        ++e.cells;
+        for (size_t c = i; c < i + 4; ++c) {
+            const float p[3] = {m.positions[c].x, m.positions[c].y, m.positions[c].z};
+            for (int k = 0; k < 3; ++k) { e.min[k] = std::min(e.min[k], p[k]); e.max[k] = std::max(e.max[k], p[k]); }
+        }
+    }
+    return e;
+}
+}
+
+TEST(Wake, TrailsTheMovingObjectAndVanishesAtRest) {
+    NodeId wake = 0;
+    Graph g = wakeGraph(wake);
+    EvalContext ctx;
+    ctx.frame = 120;
+    const auto noPath = evaluateGraph(g, reg(), ctx);
+    ASSERT_TRUE(noPath.success);
+    EXPECT_EQ(shownExtent(*noPath.geometry).cells, 0);
+
+    const auto still = movingEmitter(121, 0.f), moving = movingEmitter(121, .25f);
+    EvalCache cache;
+    ctx.emitterCount = 121;
+    ctx.emitterMatrices = still.data();
+    EXPECT_EQ(shownExtent(*evaluateGraph(g, reg(), ctx, &cache).geometry).cells, 0);
+    ctx.emitterMatrices = moving.data();
+    const auto trail = evaluateGraph(g, reg(), ctx, &cache);
+    ASSERT_TRUE(trail.success);
+    const Extent e = shownExtent(*trail.geometry);
+    EXPECT_GT(e.cells, 40);
+    // 6 units per second for 4 seconds: the foam reaches most of 24 units back, never ahead.
+    EXPECT_LT(e.min[0], -15.f);
+    EXPECT_GE(e.min[0], -24.01f);
+    EXPECT_LE(e.max[0], .01f);
+    EXPECT_GT(e.max[2], .4f);
+    for (const Vec3& n : trail.geometry->normals) EXPECT_FLOAT_EQ(n.y, 1.f);
+    // Seeking away and back gives the same cells.
+    ctx.frame = 96;
+    ASSERT_TRUE(evaluateGraph(g, reg(), ctx, &cache).success);
+    ctx.frame = 120;
+    EXPECT_EQ(evaluateGraph(g, reg(), ctx, &cache).geometry->positions, trail.geometry->positions);
+}
+
+TEST(Wake, LiesOnTheHostWater) {
+    NodeId wake = 0;
+    Graph g = wakeGraph(wake);
+    const auto moving = movingEmitter(121, .25f);
+    // A 100 x 100 plane that rises 1 unit over its width, lifted to y = 2 by its matrix.
+    const float heights[4] = {-.5f, .5f, -.5f, .5f};
+    const float matrix[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,2,0,1};
+    EvalContext ctx;
+    ctx.frame = 120;
+    ctx.emitterMatrices = moving.data();
+    ctx.emitterCount = 121;
+    EvalCache cache;
+    const auto dry = evaluateGraph(g, reg(), ctx, &cache);
+    ctx.waterHeights = heights; ctx.waterMatrix = matrix; ctx.waterResolution = 2;
+    ctx.waterWidth = 100; ctx.waterDepth = 100; ctx.waterLift = .1f;
+    const auto wet = evaluateGraph(g, reg(), ctx, &cache);
+    ASSERT_TRUE(dry.success);
+    ASSERT_TRUE(wet.success);
+    const auto& p = wet.geometry->positions;
+    for (size_t i = 0; i + 3 < p.size(); i += 4) {
+        if (p[i] == p[i + 2]) continue;
+        for (size_t c = i; c < i + 4; ++c)   // local x + 30 = world x
+            EXPECT_NEAR(p[c].y, 2.f + (p[c].x + 30.f) / 100.f + .1f, 1e-4f);
+    }
+    EXPECT_FALSE(p == dry.geometry->positions);
+}
+
+TEST(Wake, RejectsInvalidAndOversizedSettings) {
+    NodeId wake = 0;
+    Graph g = wakeGraph(wake);
+    setParam(*g.findNode(wake), "Segments", int32_t(256));
+    setParam(*g.findNode(wake), "Across", int32_t(32));
+    EXPECT_FALSE(evaluateGraph(g, reg(), EvalContext{}).success);
+    setParam(*g.findNode(wake), "Across", int32_t(2));
+    setParam(*g.findNode(wake), "Lifetime", 0.f);
+    EXPECT_FALSE(evaluateGraph(g, reg(), EvalContext{}).success);
+}
+
 TEST(Spray, RejectsInvalidAndOversizedSettings) {
     NodeId spray = 0;
     Graph g = sprayGraph(spray);

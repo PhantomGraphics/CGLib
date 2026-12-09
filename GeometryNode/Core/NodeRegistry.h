@@ -30,6 +30,12 @@ struct EvalContext {
     const float* emitterMatrices = nullptr;
     size_t emitterCount = 0;
     double emitterFirstFrame = 0;
+    // A horizontal water surface under the object, for Wake: waterResolution^2 local heights (row = z) over
+    // waterWidth x waterDepth, placed by waterMatrix (column major; rotation about Y and uniform scale). Not owned.
+    const float* waterHeights = nullptr;
+    int waterResolution = 0;
+    float waterWidth = 0, waterDepth = 0, waterLift = 0;
+    const float* waterMatrix = nullptr;
     Phantom::Effects::WaterSurface::WaterReplayCache* waterCache = nullptr;
     std::atomic<float>* progress = nullptr;
 
