@@ -1,5 +1,8 @@
 #include "NodeRegistry.h"
 
+#include <algorithm>
+#include <array>
+
 #include "FieldNodes.h"
 #include "GeometryOps.h"
 #include "LoftNodes.h"
@@ -441,7 +444,10 @@ NodeRegistry makeBuiltin() {
             sock("Size", "Droplet Size", SocketType::Float, .05f),
             sock("Seed", "Seed", SocketType::Int, int32_t(0)),
             sock("StartFrame", "Start Frame", SocketType::Float, 0.f),
-            sock("Duration", "Duration (seconds, 0 = endless)", SocketType::Float, 0.f)};
+            sock("Duration", "Duration (seconds, 0 = endless)", SocketType::Float, 0.f),
+            sock("Space", "Space", SocketType::Int, int32_t(0))};
+        d.inputs.back().choices = {{0, "Follow emitter"}, {1, "World (leave behind)"}};
+        d.inputs.back().description = "World: a droplet keeps the emitter pose of its birth (needs the host's emitter path; without it, same as Follow emitter). Gravity is then world -Y.";
         d.outputs = {sock("Geometry", "Geometry", SocketType::Geometry)};
         d.evaluate = [](NodeEvalContext& c) {
             const double rate = c.getFloat("Rate"), life = c.getFloat("Lifetime"), spread = c.getFloat("Spread");
@@ -478,6 +484,33 @@ NodeRegistry makeBuiltin() {
             if (uint64_t(count) * 24 > c.limits().maxIndices || uint64_t(count) * 6 > c.limits().maxVertices) {
                 c.fail(DiagCode::LimitExceeded, "Spray: result exceeds the resource limits"); return;
             }
+            const int32_t space = c.getInt("Space");
+            if (space != 0 && space != 1) { c.fail(DiagCode::InvalidParameter, "Spray: space must be 0 (follow emitter) or 1 (world)"); return; }
+            const EvalContext& eval = c.eval();
+            const bool world = space == 1 && eval.emitterMatrices && eval.emitterCount > 0;
+            // The emitter's affine matrix at a frame: linear between the samples, held outside them.
+            auto emitterAt = [&eval](double frame) {
+                const double at = std::clamp(frame - eval.emitterFirstFrame, 0.0, double(eval.emitterCount - 1));
+                const size_t i = static_cast<size_t>(at), j = std::min(i + 1, eval.emitterCount - 1);
+                const double f = at - double(i);
+                std::array<double, 16> matrix{};
+                for (int k = 0; k < 16; ++k)
+                    matrix[k] = eval.emitterMatrices[i * 16 + k] * (1 - f) + eval.emitterMatrices[j * 16 + k] * f;
+                return matrix;
+            };
+            std::array<double, 16> now{};
+            double inverse[9] = {};   // row major inverse of the 3x3 part of `now`
+            if (world) {
+                now = emitterAt(eval.frame);
+                auto a = [&now](int row, int col) { return now[col * 4 + row]; };
+                for (int row = 0; row < 3; ++row)
+                    for (int col = 0; col < 3; ++col)
+                        inverse[row * 3 + col] = a((col + 1) % 3, (row + 1) % 3) * a((col + 2) % 3, (row + 2) % 3)
+                            - a((col + 1) % 3, (row + 2) % 3) * a((col + 2) % 3, (row + 1) % 3);
+                const double det = a(0, 0) * inverse[0] + a(0, 1) * inverse[3] + a(0, 2) * inverse[6];
+                if (!std::isfinite(det) || std::abs(det) < 1e-12) { c.fail(DiagCode::InvalidParameter, "Spray: World space needs an emitter with a non-zero scale"); return; }
+                for (double& v : inverse) v /= det;
+            }
             Mesh m;
             m.positions.reserve(size_t(count) * 6);
             m.normals.reserve(size_t(count) * 6);
@@ -505,7 +538,18 @@ NodeRegistry makeBuiltin() {
                             p[k] = v * age * (axis[k] * cosTheta + (side[k] * std::cos(phi) + up[k] * std::sin(phi)) * sinTheta);
                         p[0] += r * std::cos(angle);
                         p[2] += r * std::sin(angle);
-                        p[1] -= .5 * gravity * age * age;
+                        if (world) {
+                            // Birth pose -> world, fall in world space, back into the emitter's current space.
+                            const std::array<double, 16> birth = emitterAt(start + born * c.eval().fps);
+                            double q[3];
+                            for (int k = 0; k < 3; ++k)
+                                q[k] = birth[k] * p[0] + birth[4 + k] * p[1] + birth[8 + k] * p[2] + birth[12 + k] - now[12 + k];
+                            q[1] -= .5 * gravity * age * age;
+                            for (int k = 0; k < 3; ++k)
+                                p[k] = inverse[k * 3] * q[0] + inverse[k * 3 + 1] * q[1] + inverse[k * 3 + 2] * q[2];
+                        } else {
+                            p[1] -= .5 * gravity * age * age;
+                        }
                         half = .5 * size * (.5 + next()) * (1 - .7 * age / life);
                     }
                 }

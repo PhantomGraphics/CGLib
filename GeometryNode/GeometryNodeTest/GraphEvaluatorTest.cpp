@@ -380,6 +380,63 @@ TEST(Spray, DurationEndsEmissionAndSeedChangesTheDroplets) {
     EXPECT_EQ(sprayExtent(*done.geometry), 0);
 }
 
+namespace {
+// Column-major translation matrices for frames 0..count-1, moving `step` along X per frame.
+std::vector<float> movingEmitter(int count, float step) {
+    std::vector<float> m(size_t(count) * 16, 0.f);
+    for (int i = 0; i < count; ++i) {
+        for (int k = 0; k < 4; ++k) m[size_t(i) * 16 + k * 5] = 1.f;
+        m[size_t(i) * 16 + 12] = step * float(i);
+    }
+    return m;
+}
+double meanX(const Mesh& m) {
+    double sum = 0;
+    for (const auto& p : m.positions) sum += p.x;
+    return sum / double(m.positions.size());
+}
+}
+
+TEST(Spray, WorldSpaceLeavesDropletsBehindTheMovingEmitter) {
+    NodeId spray = 0;
+    Graph g = sprayGraph(spray);
+    EvalContext ctx;
+    ctx.frame = 48;
+    const auto local = evaluateGraph(g, reg(), ctx);
+    setParam(*g.findNode(spray), "Space", int32_t(1));
+    const auto noPath = evaluateGraph(g, reg(), ctx);
+    ASSERT_TRUE(local.success);
+    ASSERT_TRUE(noPath.success);
+    EXPECT_EQ(local.geometry->positions, noPath.geometry->positions);
+
+    EvalCache cache;
+    const auto still = movingEmitter(49, 0.f), moving = movingEmitter(49, .25f);
+    ctx.emitterMatrices = still.data();
+    ctx.emitterCount = 49;
+    const auto atRest = evaluateGraph(g, reg(), ctx, &cache);
+    ASSERT_TRUE(atRest.success);
+    for (size_t i = 0; i < local.geometry->positions.size(); ++i)
+        EXPECT_NEAR(atRest.geometry->positions[i].x, local.geometry->positions[i].x, 1e-4f);
+    ctx.emitterMatrices = moving.data();
+    const auto trail = evaluateGraph(g, reg(), ctx, &cache);
+    ASSERT_TRUE(trail.success);
+    // 6 units per second and a 1 s lifetime: the droplets average about 3 units behind.
+    EXPECT_LT(meanX(*trail.geometry), meanX(*local.geometry) - 2.0);
+}
+
+TEST(Spray, WorldSpaceRejectsAFlatEmitterAndUnknownSpace) {
+    NodeId spray = 0;
+    Graph g = sprayGraph(spray);
+    setParam(*g.findNode(spray), "Space", int32_t(1));
+    std::vector<float> flat(16, 0.f);
+    EvalContext ctx;
+    ctx.emitterMatrices = flat.data();
+    ctx.emitterCount = 1;
+    EXPECT_FALSE(evaluateGraph(g, reg(), ctx).success);
+    setParam(*g.findNode(spray), "Space", int32_t(2));
+    EXPECT_FALSE(evaluateGraph(g, reg(), EvalContext{}).success);
+}
+
 TEST(Spray, RejectsInvalidAndOversizedSettings) {
     NodeId spray = 0;
     Graph g = sprayGraph(spray);

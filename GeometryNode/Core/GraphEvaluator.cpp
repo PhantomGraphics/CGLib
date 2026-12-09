@@ -298,6 +298,9 @@ EvalResult evaluateGraph(const Graph& graph, const NodeRegistry& registry, const
         appendPod(key, context.seed);
         if (def.typeId == "WaterSurface" || def.typeId == "Spray" || def.typeId.rfind("Group", 0) == 0) {
             appendPod(key, context.frame); appendPod(key, context.fps);
+            appendPod(key, context.emitterFirstFrame);
+            appendString(key, context.emitterMatrices ? std::string(reinterpret_cast<const char*>(context.emitterMatrices),
+                context.emitterCount * 16 * sizeof(float)) : std::string());
         }
         appendPod(key, context.limits.maxVertices);
         appendPod(key, context.limits.maxIndices);

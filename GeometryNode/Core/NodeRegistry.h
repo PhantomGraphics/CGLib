@@ -25,6 +25,11 @@ struct EvalContext {
     const std::map<std::string, Value>* groupInputs = nullptr;
     int groupDepth = 0;
     double frame = 0, fps = 24;
+    // World matrices of the object that owns the graph, one per frame from emitterFirstFrame (16 floats each, column
+    // major, translation in 12..14). Not owned; null when the host knows no motion. Read by Spray in World space.
+    const float* emitterMatrices = nullptr;
+    size_t emitterCount = 0;
+    double emitterFirstFrame = 0;
     Phantom::Effects::WaterSurface::WaterReplayCache* waterCache = nullptr;
     std::atomic<float>* progress = nullptr;
 
