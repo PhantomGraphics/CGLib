@@ -26,9 +26,11 @@ Math ──┬── Graphics ──┬── File
 ## Core modules
 
 - **Math:** GLM-backed vectors, matrices, quaternions, parametric geometry
-  interfaces, primitives, and free-function algorithms.
+  interfaces, primitives, and free-function algorithms. `BezierSurface3d<T>`
+  provides editable bicubic control points and analytic first derivatives.
 - **Graphics:** `Camera`, color types and conversion, color maps, `Image`, and
-  STB-backed image readers and writers.
+  STB-backed image readers and writers. `SurfaceMeshBuilder` tessellates unit-domain
+  differentiable surfaces into `MeshData`; see [Bezier surface meshing](bezier-surface-meshing.md).
 - **Numerics:** Eigen adapters plus 2D/3D symmetric eigendecomposition and
   Jacobi SVD.
 - **File:** OBJ, glTF/GLB, PLY, and STL readers and writers.
