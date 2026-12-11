@@ -14,6 +14,11 @@ extern "C" {
 SURFACE_API int surface_build(const double* points, uint32_t point_count,
     float* positions, uint32_t position_capacity,
     uint32_t* indices, uint32_t index_capacity);
+// As above, also returns 289 analytic unit normals (867 floats).
+SURFACE_API int surface_build_normals(const double* points, uint32_t point_count,
+    float* positions, uint32_t position_capacity,
+    uint32_t* indices, uint32_t index_capacity,
+    float* normals, uint32_t normal_capacity);
 #ifdef __cplusplus
 }
 #endif
