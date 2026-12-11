@@ -24,6 +24,9 @@ include(PhantomCoreLibs)
 
 phantom_add_graphics_core()
 
+add_library(PhantomSurface SHARED Core/SurfaceApi.cpp)
+target_link_libraries(PhantomSurface PRIVATE GraphicsCore MathCore)
+
 # --- GraphicsTest (GoogleTest) ---
 
 phantom_find_gtest()
