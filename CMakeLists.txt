@@ -87,6 +87,7 @@ add_subdirectory(Math)
 
 # Graphics (Phantom::Graphics) -- owns its CMakeLists.txt (GraphicsCore + GraphicsTest)
 add_subdirectory(Graphics)
+add_subdirectory(Text)
 
 # Pugixml (ThirdParty/pugixml) -- XML parser, no external deps.
 add_library(PugixmlCore STATIC ${CGLIB_ROOT}/ThirdParty/pugixml/pugixml.cpp)
