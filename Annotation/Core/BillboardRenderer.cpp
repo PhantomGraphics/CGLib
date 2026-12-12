@@ -35,7 +35,7 @@ bool BillboardRenderer::prepareFrame(uint32_t frame,const Camera& camera,std::sp
     for(auto& b:sorted) if(!finite(b.position) || !finite(b.size) || !finite(b.anchor) || !finite(b.color) || !finite(b.uv) || !finite(b.axis) || !b.texture.view || !b.texture.sampler || b.size.x<0 || b.size.y<0 || (b.facing==Facing::Axis && (b.sizeMode==SizeMode::Pixels || glm::dot(b.axis,b.axis)<1e-10f))) return false;
     std::stable_sort(sorted.begin(),sorted.end(),[&](const Billboard& a,const Billboard& b) {
         if(a.screen!=b.screen) return !a.screen;
-        if(a.screen) return a.layer<b.layer;
+        if(a.screen || a.layer!=b.layer) return a.layer<b.layer;
         return (camera.view*Math::Vector4df(a.position,1)).z<(camera.view*Math::Vector4df(b.position,1)).z;
     });
     const auto inv=glm::inverse(camera.view);
@@ -66,16 +66,23 @@ bool BillboardRenderer::prepareFrame(uint32_t frame,const Camera& camera,std::sp
     }
     if(visible.empty()) return true;
     auto device=context_->getDevice();
-    if(!f.pool->create(device,{{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,static_cast<uint32_t>(visible.size())}},static_cast<uint32_t>(visible.size()))) return false;
-    auto sets=f.pool->allocateSets(device,std::vector<VkDescriptorSetLayout>(visible.size(),layout_.get()));
-    if(sets.size()!=visible.size()) return false;
+    // Consecutive quads sharing texture and pipeline form one draw with one descriptor set.
+    std::vector<size_t> first;
     for(size_t i=0;i<visible.size();++i) {
-        auto& b=visible[i]; VkDescriptorImageInfo image{b.texture.sampler,b.texture.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        auto& b=visible[i];
+        uint32_t pipeline=static_cast<uint32_t>((!b.screen && b.depthTest?1:0)+(b.additive?2:0));
+        if(i && f.draws.back().pipeline==pipeline && visible[i-1].texture.view==b.texture.view && visible[i-1].texture.sampler==b.texture.sampler) f.draws.back().count+=6;
+        else { f.draws.push_back({static_cast<uint32_t>(i*6),pipeline,VK_NULL_HANDLE}); first.push_back(i); }
+    }
+    const auto batches=static_cast<uint32_t>(f.draws.size());
+    if(!f.pool->create(device,{{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,batches}},batches)) { f.draws.clear(); return false; }
+    auto sets=f.pool->allocateSets(device,std::vector<VkDescriptorSetLayout>(batches,layout_.get()));
+    if(sets.size()!=batches) { f.draws.clear(); return false; }
+    for(size_t i=0;i<sets.size();++i) {
+        auto& b=visible[first[i]]; VkDescriptorImageInfo image{b.texture.sampler,b.texture.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; w.dstSet=sets[i]; w.dstBinding=0; w.descriptorCount=1; w.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w.pImageInfo=&image;
         vkUpdateDescriptorSets(device,1,&w,0,nullptr);
-                uint32_t pipeline=static_cast<uint32_t>((!b.screen && b.depthTest?1:0)+(b.additive?2:0));
-        if(i && !f.draws.empty() && f.draws.back().pipeline==pipeline && visible[i-1].texture.view==b.texture.view && visible[i-1].texture.sampler==b.texture.sampler) f.draws.back().count+=6;
-        else f.draws.push_back({static_cast<uint32_t>(i*6),pipeline,sets[i]});
+        f.draws[i].descriptor=sets[i];
     }
     f.vertices.write(vertices.data(),vertices.size()*sizeof(Vertex)); return true;
 }

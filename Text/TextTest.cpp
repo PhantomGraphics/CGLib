@@ -38,3 +38,12 @@ TEST(FontAtlas, AppendPreservesCoordinatesAndPixels) {
         EXPECT_EQ(a.pages()[0].coverage[(original->y+y)*32+original->x+x],pixels[(original->y+y)*32+original->x+x]);
     auto revision=a.pages()[0].revision; ASSERT_TRUE(a.prepareGlyphs({&first,1})); EXPECT_EQ(a.pages()[0].revision,revision);
 }
+TEST(TextLayout, MeasureMatchesLayout) {
+    auto f=fixture(); Layout l; Metrics m;
+    const char* text="A\xe6\x97\xa5\r\nBBB\n";
+    ASSERT_TRUE(TextLayout::layout(f,text,20,Alignment::Left,l));
+    ASSERT_TRUE(TextLayout::measure(f,text,20,m));
+    EXPECT_FLOAT_EQ(m.width,l.width); EXPECT_FLOAT_EQ(m.height,l.height); EXPECT_EQ(m.lines,l.lines);
+    EXPECT_FLOAT_EQ(m.ascent,l.ascent); EXPECT_GT(m.ascent,0); EXPECT_LT(m.ascent,m.lineHeight+1e-3f);
+    ASSERT_TRUE(TextLayout::measure(f,"",20,m)); EXPECT_EQ(m.width,0); EXPECT_EQ(m.height,0);
+}

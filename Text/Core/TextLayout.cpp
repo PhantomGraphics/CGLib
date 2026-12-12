@@ -36,6 +36,18 @@ float FontFace::lineHeight(float pixels) const {
     stbtt_fontinfo info{}; if(!stbtt_InitFont(&info,data_.data(),offset_)) return 0;
     int a,d,g; stbtt_GetFontVMetrics(&info,&a,&d,&g); return (a-d+g)*stbtt_ScaleForPixelHeight(&info,pixels);
 }
+float FontFace::ascent(float pixels) const {
+    if(!isValid() || !std::isfinite(pixels) || pixels<=0) return 0;
+    stbtt_fontinfo info{}; if(!stbtt_InitFont(&info,data_.data(),offset_)) return 0;
+    int a,d,g; stbtt_GetFontVMetrics(&info,&a,&d,&g); return a*stbtt_ScaleForPixelHeight(&info,pixels);
+}
+float FontFace::advance(uint32_t cp,float pixels) const {
+    if(!isValid() || !std::isfinite(pixels) || pixels<=0) return 0;
+    stbtt_fontinfo info{}; if(!stbtt_InitFont(&info,data_.data(),offset_)) return 0;
+    int index=stbtt_FindGlyphIndex(&info,static_cast<int>(cp));
+    if(!index) index=stbtt_FindGlyphIndex(&info,0xfffd);
+    int width,bearing; stbtt_GetGlyphHMetrics(&info,index,&width,&bearing); return width*stbtt_ScaleForPixelHeight(&info,pixels);
+}
 static uint32_t next(std::string_view s,size_t& i) {
     unsigned char c=s[i++]; if(c<128) return c;
     int n=c>=0xc2 && c<=0xdf?1:c>=0xe0 && c<=0xef?2:c>=0xf0 && c<=0xf4?3:0;
@@ -57,6 +69,20 @@ bool TextLayout::layout(const FontFace& font,std::string_view s,float pixels,Ali
         Glyph g; if(!font.rasterize(cp,pixels,g)) return false;
         float advance=g.advance; out.glyphs.push_back({std::move(g),x,y}); x+=advance;
     }
-    finish(); out.height=out.lines*step; result=std::move(out); return true;
+    finish(); out.height=out.lines*step; out.ascent=font.ascent(pixels); result=std::move(out); return true;
+}
+bool TextLayout::measure(const FontFace& font,std::string_view s,float pixels,Metrics& result) {
+    float step=font.lineHeight(pixels); if(step<=0 || pixels>4096) return false;
+    Metrics out{}; out.lineHeight=step; out.ascent=font.ascent(pixels);
+    if(!s.empty()) {
+        float x=0; out.lines=1;
+        for(size_t i=0;i<s.size();) {
+            uint32_t cp=next(s,i);
+            if(cp=='\r' || cp=='\n') {if(cp=='\r' && i<s.size() && s[i]=='\n') ++i; x=0; ++out.lines; continue;}
+            x+=font.advance(cp,pixels); out.width=std::max(out.width,x);
+        }
+        out.height=out.lines*step;
+    }
+    result=out; return true;
 }
 }

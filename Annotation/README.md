@@ -36,8 +36,9 @@ Camera-facing billboards support world units or fixed pixel size. Axis-facing
 billboards use world units. Text world sizes scale the rasterized glyph dimensions
 by `worldUnitsPerPixel`.
 
-World items are stably sorted back-to-front by center depth. Screen items follow,
-ordered by layer and submission order. Depth testing is optional, depth writes are
+World items are stably sorted by layer, then back-to-front by center depth (leave the
+layer at 0 for pure depth order; raise it for overlays such as damage numbers). Screen
+items follow, ordered by layer and submission order. Depth testing is optional, depth writes are
 always disabled. Center sorting does not solve intersecting transparent surfaces.
 Separate renderer instances cannot interleave their transparent sort order; callers
 choose pass order. Consecutive quads sharing a texture and pipeline are batched without changing order.
