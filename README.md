@@ -27,6 +27,8 @@ glTF/VRM/MMD rendering, animation, particles, and Eigen adapters.
 | `Renderer` | `VKG` | Reusable subrenderers | Yes |
 | `GltfRenderer` | — | glTF, VRM, MMD, and IBL rendering | Yes |
 | `Animation` | `Phantom::Animation` | Skeletal animation | Yes |
+| `Text` | `Phantom::Text` | UTF-8 layout, font rasterization and bitmap atlases | No |
+| `Annotation` | `Phantom::Annotation` | Image billboards, world labels and HUD text | Yes |
 | `Effects` | `Phantom::Effects` | GPU particles/billboards and post-processing (Bloom, SSAO, FXAA, tone mapping) | Yes |
 | `Editor` | `Phantom::Editor` / `Phantom::Gizmo` | Shared input/keymaps/action state + CPU gizmo geometry/types + Vulkan gizmo backend | Optional backend |
 

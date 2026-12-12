@@ -159,6 +159,7 @@ if(PHANTOM_VULKAN_INCLUDE_DIR)
     add_subdirectory(Renderer)
     add_subdirectory(GltfRenderer)
     add_subdirectory(Effects)
+    add_subdirectory(Annotation)
 endif()
 
 # ---------------------------------------------------------------------------

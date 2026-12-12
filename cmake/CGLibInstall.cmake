@@ -57,7 +57,7 @@ endfunction()
 
 # component name = target name
 set(_cglib_install_components
-    Math=MathCore Graphics=GraphicsCore Numerics=NumericsCore Space=SpaceCore
+    Text=TextCore Math=MathCore Graphics=GraphicsCore Numerics=NumericsCore Space=SpaceCore
     Volume=VolumeCore File=FileCore Animation=AnimationCore
     GeometryNode=GeometryNodeCore MeshEdit=MeshEditCore PBR=PBRCore ShaderGraph=ShaderGraphCore Asset=AssetCore SceneRuntime=SceneRuntimeCore
     Gltf=GltfCore)
@@ -117,7 +117,7 @@ foreach(_dir Util)
         FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.hxx"
         PATTERN "pch.h" EXCLUDE)
 endforeach()
-foreach(_dir Math Graphics Numerics Space File Animation Volume GeometryNode MeshEdit PBR ShaderGraph AssetCore SceneRuntime)
+foreach(_dir Text Math Graphics Numerics Space File Animation Volume GeometryNode MeshEdit PBR ShaderGraph AssetCore SceneRuntime)
     install(DIRECTORY ${CGLIB_ROOT}/${_dir}/Core/ DESTINATION ${_hdr_dest}/${_dir}/Core
         FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.hxx"
         PATTERN "pch.h" EXCLUDE

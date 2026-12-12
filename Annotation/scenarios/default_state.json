@@ -1,0 +1,1 @@
+{"steps":[{"command":"status","expect":"ready"},{"command":"resize 800 600","expect":"ok"},{"command":"wait","expect":"ok"},{"command":"status","expect":"ready"}]}
