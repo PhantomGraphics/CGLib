@@ -68,7 +68,7 @@ namespace Phantom::Gltf
             const GltfTextureInfo& texInfo,
             uint32_t slotIndex,
             VkImageView& outView,
-            Phantom::VKG::VulkanSampler& outSampler);
+            Phantom::VKG::VulkanSampler& outSampler, float maskCutoff = -1.f);
     };
 
 }

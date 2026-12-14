@@ -4,6 +4,7 @@
 #include "VulkanBuffer.h"
 #include "detail/VkCheckInternal.h"
 #include "detail/NormalMip.h"
+#include "detail/MaskMip.h"
 
 #include <algorithm>
 #include <chrono>
@@ -99,21 +100,10 @@ bool VulkanImage::createFromPixelsRGBA8(const VulkanContext& ctx, const VulkanCo
                             image, memory, view, outMipLevels, VK_FORMAT_R8G8B8A8_UNORM);
 }
 
-bool VulkanImage::createFromNormalPixelsRGBA8(const VulkanContext& ctx, const VulkanCommandPool& pool,
-                                            const uint8_t* pixels, uint32_t width, uint32_t height,
-                                            VkImage& image, VkDeviceMemory& memory, VkImageView& view,
-                                            uint32_t* outMipLevels)
+static bool uploadMipChain(const VulkanContext& ctx, const VulkanCommandPool& pool,
+                           uint32_t width, uint32_t height, const std::vector<detail::ImageMipLevel>& levels,
+                           VkImage& image, VkDeviceMemory& memory, VkImageView& view, uint32_t* outMipLevels)
 {
-    image=VK_NULL_HANDLE; memory=VK_NULL_HANDLE; view=VK_NULL_HANDLE;
-    if(outMipLevels) *outMipLevels=1;
-    if(!pixels || !width || !height) return false;
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(ctx.getPhysicalDevice(),&properties);
-    if(width>properties.limits.maxImageDimension2D || height>properties.limits.maxImageDimension2D) return false;
-    std::vector<detail::NormalMipLevel> levels;
-    const auto generationStart=std::chrono::steady_clock::now();
-    if(!detail::buildNormalMipChain(pixels,width,height,levels)) return false;
-    const auto generationEnd=std::chrono::steady_clock::now();
     std::vector<VkBufferImageCopy> regions;
     VkDeviceSize bytes=0;
     for(uint32_t i=0;i<levels.size();++i) {
@@ -128,7 +118,7 @@ bool VulkanImage::createFromNormalPixelsRGBA8(const VulkanContext& ctx, const Vu
     for(const auto& level:levels) packed.insert(packed.end(),level.pixels.begin(),level.pixels.end());
     staging.write(packed.data(),bytes);
     const uint32_t mipCount=uint32_t(levels.size());
-    if(!create(ctx,width,height,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_TILING_OPTIMAL,
+    if(!VulkanImage::create(ctx,width,height,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_TILING_OPTIMAL,
         VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,image,memory,mipCount)) { staging.destroy(); return false; }
     auto release=[&]() {
@@ -151,13 +141,49 @@ bool VulkanImage::createFromNormalPixelsRGBA8(const VulkanContext& ctx, const Vu
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
     if(!pool.endSingleTimeCommands(cmd)) return release();
     staging.destroy();
-    view=createView(ctx.getDevice(),image,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_ASPECT_COLOR_BIT,mipCount);
+    view=VulkanImage::createView(ctx.getDevice(),image,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_ASPECT_COLOR_BIT,mipCount);
     if(!view) return release();
     if(outMipLevels) *outMipLevels=mipCount;
+    return true;
+}
+
+bool VulkanImage::createFromNormalPixelsRGBA8(const VulkanContext& ctx, const VulkanCommandPool& pool,
+                                            const uint8_t* pixels, uint32_t width, uint32_t height,
+                                            VkImage& image, VkDeviceMemory& memory, VkImageView& view,
+                                            uint32_t* outMipLevels)
+{
+    image=VK_NULL_HANDLE; memory=VK_NULL_HANDLE; view=VK_NULL_HANDLE;
+    if(outMipLevels) *outMipLevels=1;
+    if(!pixels || !width || !height) return false;
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(ctx.getPhysicalDevice(),&properties);
+    if(width>properties.limits.maxImageDimension2D || height>properties.limits.maxImageDimension2D) return false;
+    std::vector<detail::NormalMipLevel> levels;
+    const auto generationStart=std::chrono::steady_clock::now();
+    if(!detail::buildNormalMipChain(pixels,width,height,levels)) return false;
+    const auto generationEnd=std::chrono::steady_clock::now();
+    if(!uploadMipChain(ctx,pool,width,height,levels,image,memory,view,outMipLevels)) return false;
+    uint64_t bytes=0; for(const auto& level:levels) bytes+=level.pixels.size();
     ctx.recordNormalMipUpload(bytes,
         std::chrono::duration<double,std::milli>(generationEnd-generationStart).count(),
         std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-generationEnd).count());
     return true;
+}
+
+bool VulkanImage::createFromMaskPixelsRGBA8(const VulkanContext& ctx, const VulkanCommandPool& pool,
+                                          const uint8_t* pixels, uint32_t width, uint32_t height, float cutoff,
+                                          VkImage& image, VkDeviceMemory& memory, VkImageView& view,
+                                          uint32_t* outMipLevels)
+{
+    image=VK_NULL_HANDLE; memory=VK_NULL_HANDLE; view=VK_NULL_HANDLE;
+    if(outMipLevels) *outMipLevels=1;
+    if(!pixels || !width || !height) return false;
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(ctx.getPhysicalDevice(),&properties);
+    if(width>properties.limits.maxImageDimension2D || height>properties.limits.maxImageDimension2D) return false;
+    std::vector<detail::ImageMipLevel> levels;
+    if(!detail::buildMaskMipChain(pixels,width,height,cutoff,levels)) return false;
+    return uploadMipChain(ctx,pool,width,height,levels,image,memory,view,outMipLevels);
 }
 
 bool VulkanImage::createFromPixels(const VulkanContext& ctx, const VulkanCommandPool& pool,

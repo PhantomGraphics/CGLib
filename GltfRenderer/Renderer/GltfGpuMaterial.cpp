@@ -57,7 +57,7 @@ bool GltfGpuMaterial::uploadTexture(const Phantom::VKG::VulkanContext& ctx, cons
                                      const GltfTextureInfo& texInfo,
                                      uint32_t slotIndex,
                                      VkImageView& outView,
-                                     Phantom::VKG::VulkanSampler& outSampler)
+                                     Phantom::VKG::VulkanSampler& outSampler, float maskCutoff)
 {
     if (texInfo.index < 0) return false;
     const auto& tex = doc.textures[texInfo.index];
@@ -66,7 +66,11 @@ bool GltfGpuMaterial::uploadTexture(const Phantom::VKG::VulkanContext& ctx, cons
     if (img.pixels.empty()) return false;
 
     uint32_t mipLevels = 0;
-    if (slotIndex == 2) {
+    if (slotIndex == 0 && maskCutoff >= 0.f) {
+        if (!Phantom::VKG::VulkanImage::createFromMaskPixelsRGBA8(ctx, pool, img.pixels.data(),
+            static_cast<uint32_t>(img.width), static_cast<uint32_t>(img.height), maskCutoff,
+            texImages_[slotIndex], texMemory_[slotIndex], outView, &mipLevels)) return false;
+    } else if (slotIndex == 2) {
         if (!Phantom::VKG::VulkanImage::createFromNormalPixelsRGBA8(ctx, pool, img.pixels.data(),
             static_cast<uint32_t>(img.width), static_cast<uint32_t>(img.height),
             texImages_[slotIndex], texMemory_[slotIndex], outView, &mipLevels)) return false;
@@ -171,7 +175,10 @@ bool GltfGpuMaterial::build(const Phantom::VKG::VulkanContext& ctx, const Phanto
         samps[i] = fallbackSampler;
     }
 
-    if (uploadTexture(ctx, pool, doc, gltfMat.pbrMetallicRoughness.baseColorTexture,        0, views[0], samplers_[0])) { samps[0] = samplers_[0].get(); uboData.hasBaseColorTex         = 1; }
+    const float baseAlpha = gltfMat.pbrMetallicRoughness.baseColorFactor.a;
+    const float maskCutoff = gltfMat.alphaMode != GltfAlphaMode::Mask ? -1.f
+        : gltfMat.alphaCutoff <= 0.f ? 0.f : baseAlpha > 0.f ? std::min(2.f, gltfMat.alphaCutoff / baseAlpha) : 2.f;
+    if (uploadTexture(ctx, pool, doc, gltfMat.pbrMetallicRoughness.baseColorTexture,        0, views[0], samplers_[0], maskCutoff)) { samps[0] = samplers_[0].get(); uboData.hasBaseColorTex         = 1; }
     if (uploadTexture(ctx, pool, doc, gltfMat.pbrMetallicRoughness.metallicRoughnessTexture, 1, views[1], samplers_[1])) { samps[1] = samplers_[1].get(); uboData.hasMetallicRoughnessTex = 1; }
     if (uploadTexture(ctx, pool, doc, gltfMat.normalTexture,                                 2, views[2], samplers_[2])) { samps[2] = samplers_[2].get(); uboData.hasNormalTex            = 1; }
     if (uploadTexture(ctx, pool, doc, gltfMat.occlusionTexture,                              3, views[3], samplers_[3])) { samps[3] = samplers_[3].get(); uboData.hasOcclusionTex         = 1; }

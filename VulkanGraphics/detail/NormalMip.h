@@ -1,4 +1,5 @@
 #pragma once
+#include "MipLevel.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -7,7 +8,7 @@
 #include <vector>
 
 namespace Phantom::VKG::detail {
-struct NormalMipLevel { uint32_t width, height; std::vector<uint8_t> pixels; };
+using NormalMipLevel = ImageMipLevel;
 
 // Preserve the authored base image. Downsample normalized source vectors in linear space;
 // retain unnormalized means between levels so cancellation is not lost by renormalization.

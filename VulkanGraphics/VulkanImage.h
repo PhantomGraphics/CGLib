@@ -53,6 +53,14 @@ struct VulkanImage {
                                           VkImage& image, VkDeviceMemory& memory, VkImageView& view,
                                           uint32_t* outMipLevels = nullptr);
 
+    /// Color mips for alpha-masked sRGB RGBA8. Preserves base pixels, filters premultiplied
+    /// linear RGB and approximates base alpha coverage at cutoff using per-level alpha scaling.
+    /// Returned UNORM view retains shader-side sRGB decoding. Cutoff may exceed 1 (all hidden).
+    static bool createFromMaskPixelsRGBA8(const VulkanContext& ctx, const VulkanCommandPool& pool,
+                                         const uint8_t* pixels, uint32_t width, uint32_t height, float cutoff,
+                                         VkImage& image, VkDeviceMemory& memory, VkImageView& view,
+                                         uint32_t* outMipLevels = nullptr);
+
     /// @brief createFromPixelsRGBA8() for any uncompressed color @p format whose texel is
     ///        @p bytesPerPixel bytes (e.g. VK_FORMAT_R8G8_SNORM with 2). The mip chain, when requested,
     ///        needs the format to support linear blits on this device; otherwise one level is made.
