@@ -50,6 +50,7 @@ cglib_add_test(SubsurfaceTest SOURCES PostProcess/SubsurfaceTest.cpp PostProcess
 cglib_add_test(WaterSurfaceTest SOURCES WaterSurface/WaterSurfaceTest.cpp)
 if(TARGET WaterSurfaceTest)
     target_compile_features(WaterSurfaceTest PRIVATE cxx_std_20)
+    target_include_directories(WaterSurfaceTest PRIVATE "${CGLIB_ROOT}/ThirdParty/glm")
 endif()
 phantom_find_vulkan_loader()
 phantom_find_glfw_loader()

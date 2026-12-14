@@ -1,7 +1,30 @@
 #include "WaterSurfaceReference.h"
+#include "../PlanarReflection.h"
 #include <gtest/gtest.h>
 #include <limits>
 using namespace Phantom::Effects::WaterSurface;
+
+TEST(PlanarReflectionView, ReflectsAcrossTiltedPlane)
+{
+    using namespace Phantom::Effects;
+    const glm::vec3 point(2, 3, 1);
+    const glm::vec3 normal(1, 1, 0);
+    const glm::vec3 eye = point + 2.0f * normal;
+    PlanarReflectionView result;
+    ASSERT_TRUE(makePlanarReflectionView(point, normal, glm::mat4(1), glm::mat4(1), eye, result));
+    EXPECT_NEAR(glm::length(result.eye - (point - 2.0f * normal)), 0, 1e-5f);
+    EXPECT_NEAR(glm::dot(result.clipPlane, glm::vec4(point, 1)), 0, 1e-5f);
+    EXPECT_GT(glm::dot(result.clipPlane, glm::vec4(eye, 1)), 0);
+    EXPECT_LT(glm::dot(result.clipPlane, glm::vec4(result.eye, 1)), 0);
+    EXPECT_EQ(result.projection[0][0], -1.0f);
+}
+
+TEST(PlanarReflectionView, RejectsDegeneratePlane)
+{
+    Phantom::Effects::PlanarReflectionView result;
+    EXPECT_FALSE(Phantom::Effects::makePlanarReflectionView(
+        glm::vec3(0), glm::vec3(0), glm::mat4(1), glm::mat4(1), glm::vec3(0), result));
+}
 TEST(WaterSurfaceReference, InvalidConfiguration) {
     WaterSurfaceReference s; WaterSurfaceConfig c;
     c.columns=2; EXPECT_FALSE(s.create(c)); c.columns=17;
