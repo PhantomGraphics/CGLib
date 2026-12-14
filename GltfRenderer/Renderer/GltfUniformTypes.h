@@ -103,6 +103,8 @@ struct MaterialUBO {
     float     emissiveScaleX,  emissiveScaleY;
     float     emissiveRotation;
     alignas(16) glm::vec4 transmission = glm::vec4(1,1,1,0);
+    glm::vec4 thicknessUv = glm::vec4(0,0,1,1);
+    glm::vec4 thicknessInfo = glm::vec4(0); // rotation, has texture, UV set, unused
 };
 
 }

@@ -21,7 +21,7 @@ namespace Phantom::Gltf
     // Holds GPU resources for a single glTF material
     class GltfGpuMaterial {
     public:
-        static constexpr uint32_t TEXTURE_SLOT_COUNT = 5;
+        static constexpr uint32_t TEXTURE_SLOT_COUNT = 6;
 
         // Placeholder 1x1 white texture (shared fallback)
         static void createFallback(const Phantom::VKG::VulkanContext& ctx, const Phantom::VKG::VulkanCommandPool& pool,

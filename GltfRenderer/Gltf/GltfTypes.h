@@ -130,6 +130,7 @@ namespace Phantom::Gltf
         GltfAlphaMode           alphaMode = GltfAlphaMode::Opaque;
         float                   alphaCutoff = 0.5f; // meaningful only when alphaMode == Mask
         bool                    doubleSided = false;
+        GltfTextureInfo         thicknessTexture; // linear R, white reduces thin transmission
         glm::vec4               transmission = glm::vec4(1,1,1,0); // thin diffuse transmission: linear RGB tint, strength
     };
 

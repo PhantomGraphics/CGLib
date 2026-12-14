@@ -177,6 +177,13 @@ bool GltfGpuMaterial::build(const Phantom::VKG::VulkanContext& ctx, const Phanto
     if (uploadTexture(ctx, pool, doc, gltfMat.occlusionTexture,                              3, views[3], samplers_[3])) { samps[3] = samplers_[3].get(); uboData.hasOcclusionTex         = 1; }
     if (uploadTexture(ctx, pool, doc, gltfMat.emissiveTexture,                               4, views[4], samplers_[4])) { samps[4] = samplers_[4].get(); uboData.hasEmissiveTex          = 1; }
 
+    if (gltfMat.thicknessTexture.index >= 0) {
+        if (!uploadTexture(ctx, pool, doc, gltfMat.thicknessTexture, 5, views[5], samplers_[5])) return false;
+        samps[5] = samplers_[5].get();
+        const auto& t = gltfMat.thicknessTexture;
+        uboData.thicknessInfo = glm::vec4(t.hasTransform ? t.transformRotation : 0.f, 1.f, texCoordSlot(t.texCoord), 0.f);
+        if (t.hasTransform) uboData.thicknessUv = glm::vec4(t.transformOffsetX, t.transformOffsetY, t.transformScaleX, t.transformScaleY);
+    }
     for (int f = 0; f < MAX_FRAMES; ++f) {
         ubos_[f].createMapped(ctx, sizeof(MaterialUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         ubos_[f].write(&uboData, sizeof(MaterialUBO));

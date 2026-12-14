@@ -56,6 +56,7 @@ std::vector<VkDescriptorSetLayoutBinding> GltfGlobalDescriptors::materialBinding
         binding(3, kSampler, kFrag),
         binding(4, kSampler, kFrag),
         binding(5, kSampler, kFrag),
+        binding(6, kSampler, kFrag),
     };
 }
 
@@ -106,7 +107,7 @@ bool GltfGlobalDescriptors::createMaterialPool(VkDevice device, uint32_t materia
     const uint32_t totalSets = materialCount * frameCount_;
     const std::vector<VkDescriptorPoolSize> sizes = {
         {kUbo,     1 * totalSets}, // MaterialUBO
-        {kSampler, 5 * totalSets}, // 5 textures
+        {kSampler, 6 * totalSets}, // 6 textures
     };
     return materialPool_.create(device, sizes, totalSets);
 }
