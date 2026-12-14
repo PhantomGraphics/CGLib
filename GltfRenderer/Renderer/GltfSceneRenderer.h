@@ -100,6 +100,12 @@ namespace Phantom::Gltf
         void renderSampledLight(VkCommandBuffer cmd, uint32_t frameIndex,
                                 VkDescriptorSet shadowSet, const GltfSampledLight& light);
         void onCleanup(VkDevice device) override;
+        // Optional separated-lighting passes. Same descriptors, skinning and instance data
+        // as the main pass; caller supplies diffuse/specular/normal/metadata fragment stages.
+        bool createSubsurfacePipelines(Phantom::VKG::VulkanContext& context, VkRenderPass pass, const std::array<std::vector<uint32_t>,4>& fragments);
+        bool supportsSeparatedLighting() const { return !hasBlendMaterials_ && customMaterials_.empty() && materialPipelineOverrides_.empty(); }
+        void renderSubsurfaceInstances(VkCommandBuffer cmd, uint32_t frameIndex,
+            const std::vector<glm::mat4>& matrices, uint32_t output);
 
         // --- Multi-instance draw (Phase 2 item 5 後半 of PLAN_blender_universe_authoring_loop.md:
         // "共有GPU asset化", completion condition "pipeline数がentity数に比例しない") ---
@@ -641,7 +647,8 @@ namespace Phantom::Gltf
         // push constant, then draws every primitive through it exactly like onRender() always
         // has. Does NOT touch the skybox -- callers draw it themselves, once, after their own loop.
         void renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& model,
-                                       bool sampledLight = false);
+                                       bool sampledLight = false, GltfMainPipelines* separated = nullptr);
+        std::array<GltfMainPipelines,4> subsurfacePipelines_;
 
         // Shared body of renderShadowCasters()/renderShadowCasterInstances(): pushes {lightVP,
         // model} and draws every primitive's position-only geometry through shadowPipeline_.

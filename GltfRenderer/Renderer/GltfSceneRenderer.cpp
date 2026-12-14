@@ -1037,6 +1037,32 @@ void GltfSceneRenderer::onRender(VkCommandBuffer cmd, uint32_t frameIndex) {
     if (useSkybox_ && skybox_ && skybox_->isValid()) skybox_->render(cmd, frameIndex);
 }
 
+bool GltfSceneRenderer::createSubsurfacePipelines(Phantom::VKG::VulkanContext& context, VkRenderPass pass, const std::array<std::vector<uint32_t>,4>& fragments) {
+    if (!ready_ || !ctx_ || pass == VK_NULL_HANDLE) return false;
+    Phantom::VKG::PipelineConfig config;
+    config.vertSpv=shaders_.vertSpv;
+    config.bindingDescs={GltfGpuMesh::Vertex::getBindingDescription()};
+    config.attrDescs=GltfGpuMesh::Vertex::getAttributeDescriptions();
+    config.descriptorSetLayouts={descriptors_.globalLayout(),descriptors_.materialLayout()};
+    config.pushConstantRanges={{VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(glm::mat4)}};
+    for (size_t i=0;i<4;++i) {
+        config.fragSpv=fragments[i];
+        if (config.fragSpv.empty() || !subsurfacePipelines_[i].create(context,pass,config,cullMode_,false)) {
+            for (auto& pipeline:subsurfacePipelines_) pipeline.destroy(ctx_->getDevice());
+            return false;
+        }
+    }
+    return true;
+}
+
+void GltfSceneRenderer::renderSubsurfaceInstances(VkCommandBuffer cmd,uint32_t frameIndex,
+    const std::vector<glm::mat4>& matrices,uint32_t output) {
+    if (!ready_ || !visible_ || output>=4) return;
+    auto& pipeline=subsurfacePipelines_[output];
+    vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline.layout(),0,1,descriptors_.globalSet(frameIndex),0,nullptr);
+    for (const auto& matrix:matrices) renderPrimitivesWithModel(cmd,frameIndex,matrix,false,&pipeline);
+}
+
 void GltfSceneRenderer::renderInstances(VkCommandBuffer cmd, uint32_t frameIndex,
                                          const std::vector<glm::mat4>& modelMatrices) {
     if (!ready_ || !visible_ || primitives_.empty() || modelMatrices.empty()) return;
@@ -1061,8 +1087,8 @@ void GltfSceneRenderer::renderSampledLight(VkCommandBuffer cmd, uint32_t frameIn
 }
 
 void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& model,
-                                                bool sampledLight) {
-    auto& pipelines=sampledLight?sampledLightPipelines_:mainPipelines_;
+                                                bool sampledLight, GltfMainPipelines* separated) {
+    auto& pipelines=separated?*separated:(sampledLight?sampledLightPipelines_:mainPipelines_);
     // Recorded into the command buffer verbatim (unlike GlobalUBO::model, a single host-visible
     // value every draw recorded against this frame's descriptor set reads at *execution* time --
     // see setModelMatrix()'s comment) -- vkCmdPushConstants is what lets renderInstances() draw
@@ -1137,7 +1163,7 @@ void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t 
             blendEntries.push_back(entry);
             continue;
         }
-        if (Phantom::VKG::VulkanPipeline* ov = overridePipelineFor(matIdx))
+        if (Phantom::VKG::VulkanPipeline* ov = separated ? nullptr : overridePipelineFor(matIdx))
             draw(entry, mat, *ov, true);
         else
             draw(entry, mat, pipelines.select(false, mat->doubleSided() || displayMode_ == 3 || wireframe_, wireframe_ && !sampledLight), false);
@@ -1149,7 +1175,7 @@ void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t 
     // matrix -- exact for static geometry, an approximation for an object-animated or skinned
     // BLEND primitive (rare in practice; re-sorting every frame from live transforms would need
     // per-primitive current-world tracking that object animation/skinning don't expose today).
-    if (!sampledLight && !blendEntries.empty()) {
+    if (!sampledLight && !separated && !blendEntries.empty()) {
         sortFarthestFirst(blendEntries, model, currentEyePosition());
         for (PrimitiveEntry* entry : blendEntries) {
             int matIdx = materialIndexFor(entry);
@@ -1171,6 +1197,7 @@ void GltfSceneRenderer::onCleanup(VkDevice device) {
     ready_ = false;
 
     mainPipelines_.destroy(device);
+    for (auto& pipeline : subsurfacePipelines_) pipeline.destroy(device);
     sampledLightPipelines_.destroy(device);
     sampledLightLayout_.destroy(device);
     sampledLightReady_=false;
