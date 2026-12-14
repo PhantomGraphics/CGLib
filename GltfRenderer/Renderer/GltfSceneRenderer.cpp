@@ -389,7 +389,13 @@ void GltfSceneRenderer::createSkinnedShadowPipeline(VkRenderPass shadowRenderPas
     auto allAttrs = GltfGpuMesh::Vertex::getAttributeDescriptions();
     cfg.attrDescs = { allAttrs[0], allAttrs[4], allAttrs[5] };
     if (includeTangent) cfg.attrDescs.push_back(allAttrs[3]);
+    if (shaders_.alphaMaskedSkinnedShadows) {
+        cfg.attrDescs.push_back(allAttrs[2]);
+        cfg.attrDescs.push_back(allAttrs[6]);
+        cfg.attrDescs.push_back(allAttrs[7]);
+    }
     cfg.descriptorSetLayouts = { descriptors_.globalLayout() };
+    if (shaders_.alphaMaskedSkinnedShadows) cfg.descriptorSetLayouts.push_back(descriptors_.materialLayout());
     cfg.cullMode    = VK_CULL_MODE_NONE;
     cfg.blendEnable = false;
     cfg.pushConstantRanges = { VkPushConstantRange{
@@ -404,7 +410,7 @@ void GltfSceneRenderer::renderSkinnedShadowCasters(VkCommandBuffer cmd, const gl
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skinnedShadowPipeline_.getPipeline());
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skinnedShadowPipeline_.getLayout(),
                             0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
-    renderShadowCastersWithModel(cmd, lightVP, modelMatrix_, skinnedShadowPipeline_.getLayout());
+    renderShadowCastersWithModel(cmd, lightVP, modelMatrix_, skinnedShadowPipeline_.getLayout(), frameIndex);
 }
 
 bool GltfSceneRenderer::createPickPipeline(VkRenderPass pickRenderPass, const std::vector<uint32_t>& vertSpv, const std::vector<uint32_t>& fragSpv)
@@ -488,7 +494,7 @@ void GltfSceneRenderer::renderShadowCasterInstances(VkCommandBuffer cmd, const g
         renderShadowCastersWithModel(cmd, lightVP, model);
 }
 
-void GltfSceneRenderer::renderShadowCastersWithModel(VkCommandBuffer cmd, const glm::mat4& lightVP, const glm::mat4& model, VkPipelineLayout layout)
+void GltfSceneRenderer::renderShadowCastersWithModel(VkCommandBuffer cmd, const glm::mat4& lightVP, const glm::mat4& model, VkPipelineLayout layout, uint32_t frameIndex)
 {
     const std::array<glm::mat4, 2> push{ lightVP, model };
     if (layout == VK_NULL_HANDLE) layout = shadowPipeline_.getLayout();
@@ -497,6 +503,12 @@ void GltfSceneRenderer::renderShadowCastersWithModel(VkCommandBuffer cmd, const 
 
     for (auto& entry : primitives_) {
         if (nodeFilter_ >= 0 && entry->nodeIndex != nodeFilter_) continue;
+        if (shaders_.alphaMaskedSkinnedShadows && layout == skinnedShadowPipeline_.getLayout()) {
+            if (materials_.empty()) continue;
+            const int index = entry->materialIndex >= 0 && entry->materialIndex < int(materials_.size()) ? entry->materialIndex : 0;
+            const VkDescriptorSet material = materials_[index]->descriptorSet(frameIndex);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &material, 0, nullptr);
+        }
         VkBuffer     vbuf   = entry->mesh.vertexBuffer();
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &vbuf, &offset);

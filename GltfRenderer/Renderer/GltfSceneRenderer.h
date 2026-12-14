@@ -57,6 +57,7 @@ namespace Phantom::Gltf
             GltfIBLPrecomputer::Shaders ibl;           // Phase 3: IBL (empty = skip)
             std::vector<uint32_t> shadowVertSpv;       // Phase C: depth-only shadow-caster pass
             std::vector<uint32_t> shadowFragSpv;       // (either empty = shadow casting disabled)
+            bool alphaMaskedSkinnedShadows = false; // shadow shader samples material set 1; legacy shaders remain compatible
             std::vector<uint32_t> skinnedShadowVertSpv; // optional: shadow caster that applies the BoneUBO (set 0 binding 5)
             std::vector<uint32_t> sampledLightFragSpv; // optional ensemble surface-light variant
         };
@@ -653,7 +654,7 @@ namespace Phantom::Gltf
         // Shared body of renderShadowCasters()/renderShadowCasterInstances(): pushes {lightVP,
         // model} and draws every primitive's position-only geometry through shadowPipeline_.
         void renderShadowCastersWithModel(VkCommandBuffer cmd, const glm::mat4& lightVP, const glm::mat4& model,
-                                          VkPipelineLayout layout = VK_NULL_HANDLE);
+                                          VkPipelineLayout layout = VK_NULL_HANDLE, uint32_t frameIndex = 0);
 
         // Descriptor layout helpers (document-independent, called once in onInit)
         void updateGlobalDescriptorSets(VkDevice device);
