@@ -9,6 +9,8 @@ Reusable Vulkan visual effects, built as `EffectsCore` (`CGLib::Effects`).
   [WaterSurface integration and demo](WaterSurface/README.md).
 - `PostProcess/`: image-space Bloom, SSAO, tone mapping and FXAA, plus
   `PostProcessChain`. Namespace: `Phantom::Effects::PostProcess`.
+  [Subsurface diffusion](PostProcess/SubsurfaceScattering.md) adds opt-in RGB
+  diffusion of separated HDR diffuse lighting with an unfiltered specular composite.
 
 Effects uses VulkanGraphics for GPU resources and pipelines. The application
 provides shader SPIR-V, command buffers, camera/input images and execution order.

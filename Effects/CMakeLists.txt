@@ -30,6 +30,8 @@ add_library(EffectsCore STATIC
     PostProcess/BloomEffect.cpp
     PostProcess/ToneMappingEffect.cpp
     PostProcess/SSAOEffect.cpp
+    PostProcess/SubsurfaceScattering.cpp
+    PostProcess/SubsurfaceEffect.cpp
     PostProcess/FXAAEffect.cpp
     PostProcess/Internal/FullscreenEffectPipeline.cpp
 )
@@ -44,6 +46,7 @@ endif()
 include(PhantomGTest)
 phantom_find_gtest()
 cglib_add_test(ParticleEmitterTest SOURCES Particles/ParticleEmitterTest.cpp LINK EffectsCore)
+cglib_add_test(SubsurfaceTest SOURCES PostProcess/SubsurfaceTest.cpp PostProcess/SubsurfaceScattering.cpp LINK MathCore)
 cglib_add_test(WaterSurfaceTest SOURCES WaterSurface/WaterSurfaceTest.cpp)
 if(TARGET WaterSurfaceTest)
     target_compile_features(WaterSurfaceTest PRIVATE cxx_std_20)
@@ -51,6 +54,14 @@ endif()
 phantom_find_vulkan_loader()
 phantom_find_glfw_loader()
 if(PHANTOM_VULKAN_LIBRARY AND PHANTOM_GLFW_LIBRARY)
+    cglib_add_test(SubsurfaceGpuTest SOURCES PostProcess/SubsurfaceGpuTest.cpp
+        INCLUDES "${CGLIB_ROOT}/ThirdParty/glfw-3.3.8/include"
+        LINK EffectsCore ${PHANTOM_VULKAN_LIBRARY} ${PHANTOM_GLFW_LIBRARY})
+    if(TARGET SubsurfaceGpuTest)
+        target_compile_definitions(SubsurfaceGpuTest PRIVATE
+            SSS_VERTEX_SHADER="${CMAKE_CURRENT_SOURCE_DIR}/PostProcess/shaders/passthrough.vert.spv"
+            SSS_FRAGMENT_SHADER="${CMAKE_CURRENT_SOURCE_DIR}/PostProcess/shaders/subsurface.frag.spv")
+    endif()
     cglib_add_test(WaterSurfaceGpuTest SOURCES WaterSurface/WaterSurfaceGpuTest.cpp
         INCLUDES "${CGLIB_ROOT}/ThirdParty/glfw-3.3.8/include"
         LINK EffectsCore ${PHANTOM_VULKAN_LIBRARY} ${PHANTOM_GLFW_LIBRARY})
