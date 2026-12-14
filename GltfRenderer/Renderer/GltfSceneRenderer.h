@@ -157,6 +157,7 @@ namespace Phantom::Gltf
         void setCamera(const glm::mat4& view, const glm::mat4& proj, const glm::vec3& eye);
         // Caller waits all previous auxiliary uses and calls onUpdate(0) first. Slots hold independent camera UBOs
         // while sharing that frame's geometry, poses, materials, lights and textures.
+        static constexpr uint32_t MaxAuxiliaryViews = 20;
         bool prepareAuxiliaryView(uint32_t slot, const glm::mat4& view, const glm::mat4& projection,
                                   const glm::vec3& eye, const glm::vec4& clipPlane);
         void refreshAuxiliaryViews();

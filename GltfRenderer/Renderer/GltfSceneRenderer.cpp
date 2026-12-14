@@ -1268,11 +1268,12 @@ void GltfSceneRenderer::onCleanup(VkDevice device) {
 namespace Phantom::Gltf {
 bool GltfSceneRenderer::prepareAuxiliaryView(uint32_t slot,const glm::mat4& view,const glm::mat4& projection,
                                            const glm::vec3& eye,const glm::vec4& clipPlane) {
-    if(!ready_ || !ctx_ || slot>=16)return false;
+    if(!ready_ || !ctx_ || slot>=MaxAuxiliaryViews)return false;
     auto device=ctx_->getDevice();
     if(!auxiliaryPool_.isValid() && !auxiliaryPool_.create(device,
-        {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,48},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,80},
-         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,16}},16))return false;
+        {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,3 * MaxAuxiliaryViews},
+         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,5 * MaxAuxiliaryViews},
+         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,MaxAuxiliaryViews}},MaxAuxiliaryViews))return false;
     if(auxiliaryViews_.size()<=slot)auxiliaryViews_.resize(slot+1);
     auto& entry=auxiliaryViews_[slot];
     if(!entry) {

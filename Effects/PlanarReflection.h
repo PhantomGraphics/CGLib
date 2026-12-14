@@ -36,4 +36,17 @@ inline bool makePlanarReflectionView(const glm::vec3& point, const glm::vec3& no
     return true;
 }
 
+// A mirror rectangle lies in its local XY plane and faces local +Z.
+inline bool makeMirrorReflectionView(const glm::mat4& world, const glm::mat4& view,
+                                     const glm::mat4& projection, const glm::vec3& eye,
+                                     PlanarReflectionView& result)
+{
+    const glm::vec3 center(world[3]);
+    glm::vec3 normal = glm::cross(glm::vec3(world[0]), glm::vec3(world[1]));
+    // Preserve the front side when a parent has a negative scale.
+    if (glm::dot(normal, glm::vec3(world[2])) < 0.0f) normal = -normal;
+    if (!(glm::dot(eye - center, normal) > 0.0f)) return false;
+    return makePlanarReflectionView(center, normal, view, projection, eye, result);
+}
+
 } // namespace Phantom::Effects

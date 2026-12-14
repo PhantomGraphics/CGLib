@@ -25,6 +25,25 @@ TEST(PlanarReflectionView, RejectsDegeneratePlane)
     EXPECT_FALSE(Phantom::Effects::makePlanarReflectionView(
         glm::vec3(0), glm::vec3(0), glm::mat4(1), glm::mat4(1), glm::vec3(0), result));
 }
+
+TEST(PlanarReflectionView, UsesTransformedRectangleAndRejectsBackSide)
+{
+    const glm::mat4 identity(1);
+    glm::mat4 rectangle(1);
+    rectangle[0] = {0, 0, 2, 0};
+    rectangle[1] = {0, 3, 1, 0};
+    rectangle[2] = {1, 0, 0, 0};
+    rectangle[3] = {2, 4, 6, 1};
+    Phantom::Effects::PlanarReflectionView result;
+    ASSERT_TRUE(Phantom::Effects::makeMirrorReflectionView(
+        rectangle, identity, identity, {5, 4, 6}, result));
+    EXPECT_NEAR(result.eye.x, -1, 1e-5f);
+    EXPECT_FALSE(Phantom::Effects::makeMirrorReflectionView(
+        rectangle, identity, identity, {1, 4, 6}, result));
+    rectangle[1] = rectangle[0];
+    EXPECT_FALSE(Phantom::Effects::makeMirrorReflectionView(
+        rectangle, identity, identity, {5, 4, 6}, result));
+}
 TEST(WaterSurfaceReference, InvalidConfiguration) {
     WaterSurfaceReference s; WaterSurfaceConfig c;
     c.columns=2; EXPECT_FALSE(s.create(c)); c.columns=17;
