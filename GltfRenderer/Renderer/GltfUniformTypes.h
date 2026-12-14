@@ -102,6 +102,7 @@ struct MaterialUBO {
     float     emissiveOffsetX, emissiveOffsetY;
     float     emissiveScaleX,  emissiveScaleY;
     float     emissiveRotation;
+    alignas(16) glm::vec4 transmission = glm::vec4(1,1,1,0);
 };
 
 }

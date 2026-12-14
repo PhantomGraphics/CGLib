@@ -128,6 +128,7 @@ bool GltfGpuMaterial::build(const Phantom::VKG::VulkanContext& ctx, const Phanto
     uboData.emissiveFactor          = gltfMat.emissiveFactor;
     uboData.alphaMode               = static_cast<int>(gltfMat.alphaMode);
     uboData.alphaCutoff             = gltfMat.alphaCutoff;
+    uboData.transmission            = gltfMat.transmission;
     uboData.hasBaseColorTex         = 0;
     uboData.hasMetallicRoughnessTex = 0;
     uboData.hasNormalTex            = 0;

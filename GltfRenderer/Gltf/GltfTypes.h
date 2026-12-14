@@ -130,6 +130,7 @@ namespace Phantom::Gltf
         GltfAlphaMode           alphaMode = GltfAlphaMode::Opaque;
         float                   alphaCutoff = 0.5f; // meaningful only when alphaMode == Mask
         bool                    doubleSided = false;
+        glm::vec4               transmission = glm::vec4(1,1,1,0); // thin diffuse transmission: linear RGB tint, strength
     };
 
     // A morph target displaces POSITION (and optionally NORMAL) by a per-vertex offset, blended by
