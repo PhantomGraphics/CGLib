@@ -1,6 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
+#include <iosfwd>
 #include "STLFile.h"
 
 namespace Phantom {
@@ -10,6 +12,12 @@ namespace Phantom {
 class STLFileReader
 {
 public:
+	using FacetSink = std::function<bool(const STLFace&)>;
+
+	/// @brief Detects the encoding and streams valid facets. Returning false from the sink aborts the read.
+	/// A read failure may occur after some facets have been delivered.
+	static bool readFacets(const std::filesystem::path& path, const FacetSink& sink);
+
 	/// @brief Determines whether a file is in binary STL format.
 	/// @param filePath Path to the STL file.
 	/// @return True if binary, false if ASCII.

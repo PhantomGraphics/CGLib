@@ -1,164 +1,204 @@
 #include "STLFileReader.h"
 
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
 #include <fstream>
-#include "Helper.h"
+#include <limits>
+#include <string_view>
 
-
-using namespace Phantom::Math;
-using namespace Phantom::File;
-
+namespace Phantom::File {
 namespace {
-	size_t getStreamSize(std::istream& stream)
-	{
-		stream.seekg(0, std::ios::end);
-		std::fstream::pos_type pos_end = stream.tellg();
+using Math::Triangle3df;
+using Math::Vector3df;
 
-		stream.seekg(0, std::ios::beg);
-		std::fstream::pos_type pos_beg = stream.tellg();
+uint32_t littleEndian(const uint8_t* bytes)
+{
+    return static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8) |
+        (static_cast<uint32_t>(bytes[2]) << 16) | (static_cast<uint32_t>(bytes[3]) << 24);
+}
 
-		return pos_end - pos_beg;
-	}
+Vector3df binaryVector(const uint8_t* bytes)
+{
+    return {std::bit_cast<float>(littleEndian(bytes)), std::bit_cast<float>(littleEndian(bytes + 4)),
+        std::bit_cast<float>(littleEndian(bytes + 8))};
+}
+
+bool finite(Vector3df v)
+{
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+bool emitFacet(Vector3df normal, const std::array<Vector3df, 3>& vertices,
+    const STLFileReader::FacetSink& sink, bool& emitted)
+{
+    if (!std::all_of(vertices.begin(), vertices.end(), finite)) return true;
+    if (!finite(normal) || glm::dot(normal, normal) < 1e-24f) {
+        const auto geometric = glm::cross(vertices[1] - vertices[0], vertices[2] - vertices[0]);
+        const float squaredLength = glm::dot(geometric, geometric);
+        normal = squaredLength > 1e-24f ? geometric / std::sqrt(squaredLength) : Vector3df(0.f, 1.f, 0.f);
+    }
+    if (!finite(normal)) return false;
+    emitted = true;
+    return sink(STLFace(Triangle3df(vertices), normal));
+}
+
+bool parseBinary(std::istream& stream, const STLFileReader::FacetSink& sink, std::string* header = nullptr)
+{
+    std::array<uint8_t, 84> bytes;
+    if (!stream.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) return false;
+    if (header) {
+        const auto end = std::find(bytes.begin(), bytes.begin() + 80, uint8_t{0});
+        header->assign(bytes.begin(), end);
+    }
+    const auto count = littleEndian(bytes.data() + 80);
+    std::array<uint8_t, 50> facet;
+    bool emitted = false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!stream.read(reinterpret_cast<char*>(facet.data()), facet.size())) return false;
+        if (!emitFacet(binaryVector(facet.data()),
+            {binaryVector(facet.data() + 12), binaryVector(facet.data() + 24), binaryVector(facet.data() + 36)},
+            sink, emitted)) return false;
+    }
+    return true;
+}
+
+std::string_view nextToken(std::string_view& line)
+{
+    constexpr std::string_view whitespace = " \t\r\n\v\f";
+    const auto start = line.find_first_not_of(whitespace);
+    if (start == line.npos) {
+        line = {};
+        return {};
+    }
+    line.remove_prefix(start);
+    const auto token = line.substr(0, line.find_first_of(whitespace));
+    line.remove_prefix(token.size());
+    return token;
+}
+
+bool isKeyword(std::string_view token, std::string_view expected)
+{
+    return std::equal(token.begin(), token.end(), expected.begin(), expected.end(), [](char a, char b) {
+        return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == b;
+    });
+}
+
+bool parseVector(std::string_view line, Vector3df& value)
+{
+    for (int i = 0; i < 3; ++i) {
+        auto token = nextToken(line);
+        if (token.starts_with('+')) {
+            token.remove_prefix(1);
+            if (token.starts_with('-')) return false;
+        }
+        if (token.empty()) return false;
+        const auto end = token.data() + token.size();
+        const auto result = std::from_chars(token.data(), end, value[i]);
+        if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(value[i])) return false;
+    }
+    return true;
+}
+
+bool parseAscii(std::istream& stream, const STLFileReader::FacetSink& sink, std::string* header = nullptr)
+{
+    std::string line;
+    bool foundHeader = false, inFacet = false, sawFacet = false, sawEnd = false, emitted = false;
+    Vector3df normal{};
+    std::array<Vector3df, 3> corners{};
+    size_t cornerCount = 0;
+    const Vector3df invalid(std::numeric_limits<float>::quiet_NaN());
+    while (std::getline(stream, line)) {
+        std::string_view arguments(line);
+        const auto key = nextToken(arguments);
+        if (key.empty()) continue;
+        if (!foundHeader) {
+            if (!isKeyword(key, "solid")) return false;
+            if (header) {
+                if (arguments.ends_with('\r')) arguments.remove_suffix(1);
+                header->assign(arguments);
+            }
+            foundHeader = true;
+            continue;
+        }
+        if (isKeyword(key, "facet")) {
+            inFacet = true;
+            sawFacet = true;
+            cornerCount = 0;
+            if (!isKeyword(nextToken(arguments), "normal") || !parseVector(arguments, normal)) normal = invalid;
+        } else if (inFacet && isKeyword(key, "vertex") && cornerCount <= corners.size()) {
+            if (cornerCount < corners.size() && !parseVector(arguments, corners[cornerCount])) corners[cornerCount] = invalid;
+            ++cornerCount;
+        } else if (inFacet && isKeyword(key, "endfacet")) {
+            if (cornerCount == corners.size() && !emitFacet(normal, corners, sink, emitted)) return false;
+            inFacet = false;
+        } else if (isKeyword(key, "endsolid")) {
+            sawEnd = true;
+        }
+    }
+    return stream.eof() && !stream.bad() && foundHeader && (emitted || (!sawFacet && sawEnd));
+}
+}
+
+bool STLFileReader::readFacets(const std::filesystem::path& path, const FacetSink& sink)
+{
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream || !sink) return false;
+    return isBinary(stream) ? parseBinary(stream, sink) : parseAscii(stream, sink);
 }
 
 bool STLFileReader::isBinary(const std::filesystem::path& filePath)
 {
-	std::ifstream stream(filePath, std::ios::binary);
-	if (!stream.is_open()) {
-		return false;
-	}
-	return isBinary(stream);
+    std::ifstream stream(filePath, std::ios::binary);
+    return stream && isBinary(stream);
 }
 
-bool STLFileReader::isBinary(std::istream& in)
+bool STLFileReader::isBinary(std::istream& stream)
 {
-	size_t fileSize = getStreamSize(in);
-
-	char head[80];
-	in.read(head, 80);
-
-	unsigned int faceCount = 0;
-	in.read((char*)&faceCount, sizeof(unsigned int));
-
-	const auto expectedBinaryFileSize = faceCount * 50 + 84;
-	in.seekg(0, std::ios::beg);
-
-	return (expectedBinaryFileSize == fileSize);
+    stream.seekg(0, std::ios::end);
+    const auto size = stream.tellg();
+    stream.seekg(0);
+    std::array<uint8_t, 84> header;
+    const bool hasHeader = size >= static_cast<std::streamoff>(header.size()) &&
+        static_cast<bool>(stream.read(reinterpret_cast<char*>(header.data()), header.size()));
+    const bool binary = hasHeader && static_cast<uint64_t>(size) == 84ull + 50ull * littleEndian(header.data() + 80);
+    stream.clear();
+    stream.seekg(0);
+    return binary;
 }
 
 bool STLFileReader::readAscii(const std::filesystem::path& filePath)
 {
-	std::ifstream stream(filePath);
-	if (!stream.is_open()) {
-		return false;
-	}
-	return readAscii(stream);
+    std::ifstream stream(filePath);
+    return stream && readAscii(stream);
 }
 
 bool STLFileReader::readAscii(std::istream& stream)
 {
-	std::string str = Helper::read<std::string>(stream);
-
-	if (str != "solid") {
-		return false;
-	}
-
-	std::getline(stream, str);
-
-	stl.header = str;
-
-	str = Helper::read<std::string>(stream);
-	while (str != "endsolid") {
-		if (str != "facet") {
-			return false;
-		}
-		str = Helper::read<std::string>(stream);
-		if (str != "normal") {
-			return false;
-		}
-
-		const auto& normal = Helper::readVector<double>(stream);
-
-		stream >> str;
-		if (str != "outer") {
-			return false;
-		}
-
-		stream >> str;
-		if (str != "loop") {
-			return false;
-		}
-
-		std::array<Vector3df, 3> vertices;
-		for (int i = 0; i < 3; ++i) {
-			stream >> str;
-			if (str != "vertex") {
-				return false;
-			}
-
-			vertices[i] = Helper::readVector<double>(stream);
-		}
-
-		stl.faces.push_back(STLFace(Triangle3df(vertices), normal));
-
-		str = Helper::read<std::string>(stream);
-		if (str != "endloop") {
-			return false;
-		}
-
-		str = Helper::read<std::string>(stream);
-		if (str != "endfacet") {
-			return false;
-		}
-
-		str = Helper::read<std::string>(stream);
-	}
-
-	return stream.good();
+    STLFile next;
+    if (!parseAscii(stream, [&](const STLFace& face) { next.faces.push_back(face); return true; }, &next.header))
+        return false;
+    next.faceCount = next.faces.size();
+    stl = std::move(next);
+    return true;
 }
 
 bool STLFileReader::readBinary(const std::filesystem::path& filePath)
 {
-	std::ifstream stream(filePath, std::ios::binary);
-	if (!stream.is_open()) {
-		return false;
-	}
-	return readBinary(stream);
+    std::ifstream stream(filePath, std::ios::binary);
+    return stream && readBinary(stream);
 }
 
 bool STLFileReader::readBinary(std::istream& stream)
 {
-	char head[80];
-	stream.read(head, 80);
-	stl.header = head;
-
-	unsigned int howMany;
-	stream.read((char*)&howMany, sizeof(unsigned int));
-
-	for (size_t i = 0; i < howMany; ++i) {
-		float normal[3];
-		stream.read((char*)&normal, sizeof(float) * 3);
-		float pos0[3];
-		stream.read((char*)&pos0, sizeof(float) * 3);
-		float pos1[3];
-		stream.read((char*)&pos1, sizeof(float) * 3);
-		float pos2[3];
-		stream.read((char*)&pos2, sizeof(float) * 3);
-		char padding[2];
-		stream.read((char*)padding, sizeof(char) * 2);
-
-		if (!stream.good()) {
-			assert(false);
-		}
-
-		Vector3df fn(normal[0], normal[1], normal[2]);
-		std::array< Vector3df, 3 > vertices = {
-			Vector3df(pos0[0], pos0[1], pos0[2]),
-			Vector3df(pos1[0], pos1[1], pos1[2]),
-			Vector3df(pos2[0], pos2[1], pos2[2]),
-		};
-		STLFace face(Triangle3df(vertices), fn);
-		stl.faces.push_back(face);
-	}
-	return true;
-	//return stream.good();
+    STLFile next;
+    if (!parseBinary(stream, [&](const STLFace& face) { next.faces.push_back(face); return true; }, &next.header))
+        return false;
+    next.faceCount = next.faces.size();
+    stl = std::move(next);
+    return true;
+}
 }

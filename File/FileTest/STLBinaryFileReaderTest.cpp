@@ -104,3 +104,24 @@ TEST(STLBinaryFileReaderTest, TestBinaryRoundTrip)
     EXPECT_EQ(Vector3df(1, 1, 0), dst.faces[1].triangle.getVertices()[1]);
     EXPECT_EQ(Vector3df(0, 1, 0), dst.faces[1].triangle.getVertices()[2]);
 }
+
+TEST(STLBinaryFileReaderTest, DetectsSolidHeaderAndRejectsTruncatedPayload)
+{
+    const Triangle3df triangle({Vector3df(0, 0, 0), Vector3df(1, 0, 0), Vector3df(0, 1, 0)});
+    auto bytes = buildBinarySTL({STLFace(triangle, Vector3df(0))}).str();
+    bytes.replace(0, 5, "solid");
+    std::stringstream complete(bytes);
+    ASSERT_TRUE(STLFileReader::isBinary(complete));
+
+    STLFileReader reader;
+    ASSERT_TRUE(reader.readBinary(complete));
+    const auto mesh = reader.getSTL();
+    ASSERT_EQ(1u, mesh.faces.size());
+    EXPECT_EQ(Vector3df(0, 0, 1), mesh.faces.front().normal);
+
+    bytes.pop_back();
+    std::stringstream truncated(bytes);
+    EXPECT_FALSE(STLFileReader::isBinary(truncated));
+    EXPECT_FALSE(reader.readBinary(truncated));
+    EXPECT_EQ(1u, reader.getSTL().faces.size());
+}
