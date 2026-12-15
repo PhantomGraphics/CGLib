@@ -1,4 +1,9 @@
 #include "ImageFileReader.h"
+#include "ImageCodec.h"
+
+#include <fstream>
+#include <limits>
+#include <memory>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "../../ThirdParty/stb/stb_image.h"
@@ -46,5 +51,64 @@ Imageuc ImageFileReader::toImage() const
 	return image;
 }
 
-// HDRImageFileReader lives in its own translation unit (HDRImageFileReader.cpp) rather than
-// here -- see that file's comment for why.
+
+bool HDRImageFileReader::read(const std::string& path)
+{
+	float* d = stbi_loadf(path.c_str(), &width, &height, &bpp, 0);
+	if (d == nullptr) {
+		return false;
+	}
+	const auto size = static_cast<size_t>(width) * height * bpp;
+	this->data.resize(size);
+	for (int i = 0; i < size; ++i) {
+		this->data[i] = d[i];
+	}
+	stbi_image_free(d);
+	return true;
+}
+
+
+namespace Phantom::Graphics {
+namespace {
+using Pixels = std::unique_ptr<stbi_uc, decltype(&stbi_image_free)>;
+
+std::vector<uint8_t> readEncodedImage(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file) return {};
+    const auto size = file.tellg();
+    if (size <= 0 || size > std::numeric_limits<int>::max()) return {};
+    std::vector<uint8_t> bytes(static_cast<size_t>(size));
+    file.seekg(0);
+    if (!file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size))) return {};
+    return bytes;
+}
+
+Pixels decodePixels(std::span<const uint8_t> encoded, int& width, int& height)
+{
+    if (encoded.empty() || encoded.size() > std::numeric_limits<int>::max()) return {nullptr, stbi_image_free};
+    return {stbi_load_from_memory(encoded.data(), static_cast<int>(encoded.size()), &width, &height, nullptr, STBI_rgb_alpha),
+        stbi_image_free};
+}
+}
+
+std::optional<RgbaImage> decodeRgba8(std::span<const uint8_t> encoded)
+{
+    int width = 0, height = 0;
+    const auto pixels = decodePixels(encoded, width, height);
+    if (!pixels) return std::nullopt;
+    const size_t size = static_cast<size_t>(width) * height * 4;
+    return RgbaImage{width, height, {pixels.get(), pixels.get() + size}};
+}
+
+std::optional<RgbaImage> readRgba8(const std::filesystem::path& path)
+{
+    return decodeRgba8(readEncodedImage(path));
+}
+
+bool canDecodeImage(const std::filesystem::path& path)
+{
+    int width = 0, height = 0;
+    return static_cast<bool>(decodePixels(readEncodedImage(path), width, height));
+}
+}

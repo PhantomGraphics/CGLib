@@ -1,7 +1,7 @@
 #include "SkeletonGltfConverter.h"
 #include "GltfAccessorBuilder.h"
 
-#include "../../../CGLib/ThirdParty/stb/stb_image.h"
+#include "../../Graphics/Core/ImageCodec.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -13,27 +13,15 @@ using namespace Phantom::Animation;
 namespace {
 
 bool decodeImageFile(GltfImage& img, const std::filesystem::path& path) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
-    if (!f) {
-        std::fprintf(stderr, "[SkeletonGltfConverter] cannot open texture: %s\n", path.string().c_str());
+    auto image = Phantom::Graphics::readRgba8(path);
+    if (!image) {
+        std::fprintf(stderr, "[SkeletonGltfConverter] failed to decode texture: %s\n", path.string().c_str());
         return false;
     }
-    const auto size = f.tellg();
-    f.seekg(0);
-    std::vector<uint8_t> raw(static_cast<size_t>(size));
-    f.read(reinterpret_cast<char*>(raw.data()), size);
-
-    int w, h, ch;
-    stbi_uc* px = stbi_load_from_memory(raw.data(), static_cast<int>(raw.size()), &w, &h, &ch, STBI_rgb_alpha);
-    if (!px) {
-        std::fprintf(stderr, "[SkeletonGltfConverter] stb_image failed to decode: %s\n", path.string().c_str());
-        return false;
-    }
-    img.width    = w;
-    img.height   = h;
+    img.width = image->width;
+    img.height = image->height;
     img.channels = 4;
-    img.pixels.assign(px, px + w * h * 4);
-    stbi_image_free(px);
+    img.pixels = std::move(image->pixels);
     return true;
 }
 

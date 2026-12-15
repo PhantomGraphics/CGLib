@@ -2,7 +2,7 @@
 #include "GltfAccessorBuilder.h"
 #include "../../File/Core/GltfFileReader.h"
 
-#include "../../../CGLib/ThirdParty/stb/stb_image.h"
+#include "../../Graphics/Core/ImageCodec.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -49,18 +49,16 @@ bool startsWith(const std::string& text, const char* prefix) {
     return text.rfind(prefix, 0) == 0;
 }
 
-bool decodeImage(GltfImage& img, const uint8_t* data, int len) {
-    int w, h, ch;
-    stbi_uc* px = stbi_load_from_memory(data, len, &w, &h, &ch, STBI_rgb_alpha);
-    if (!px) {
-        std::fprintf(stderr, "[GltfReader] stb_image failed to decode image\n");
+bool decodeImage(GltfImage& img, std::span<const uint8_t> data) {
+    auto image = Phantom::Graphics::decodeRgba8(data);
+    if (!image) {
+        std::fprintf(stderr, "[GltfReader] failed to decode image\n");
         return false;
     }
-    img.width = w;
-    img.height = h;
+    img.width = image->width;
+    img.height = image->height;
     img.channels = 4;
-    img.pixels.assign(px, px + w * h * 4);
-    stbi_image_free(px);
+    img.pixels = std::move(image->pixels);
     return true;
 }
 
@@ -71,12 +69,12 @@ void tryDecodeImageFromUri(GltfImage& img, const std::filesystem::path& baseDir)
         const auto comma = img.uri.find(',');
         if (comma == std::string::npos) return;
         auto raw = decodeBase64(img.uri.substr(comma + 1));
-        if (!raw.empty()) decodeImage(img, raw.data(), static_cast<int>(raw.size()));
+        if (!raw.empty()) decodeImage(img, raw);
         return;
     }
 
     auto raw = readFile(baseDir / img.uri);
-    if (raw && !raw->empty()) decodeImage(img, raw->data(), static_cast<int>(raw->size()));
+    if (raw && !raw->empty()) decodeImage(img, *raw);
 }
 
 } // namespace
@@ -169,7 +167,7 @@ GltfDocument GltfReader::load(const Phantom::File::GltfFile& src, const std::fil
         img.uri      = s.uri;
         img.mimeType = s.mimeType;
         if (!s.data.empty()) {
-            decodeImage(img, s.data.data(), static_cast<int>(s.data.size()));
+            decodeImage(img, s.data);
         } else {
             tryDecodeImageFromUri(img, baseDir);
         }

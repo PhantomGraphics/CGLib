@@ -6,9 +6,7 @@
 #include <chrono>
 #include <thread>
 #include "../Math/Noise/PerlinNoise.h"
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_PNG
-#include "../ThirdParty/stb/stb_image.h"
+#include "../Graphics/Core/ImageCodec.h"
 using namespace Phantom::Texture;
 TEST(TextureOutput, ScalarTerminalsRequireVersionFourAndUseLinearRed) {
     for (auto type : {NodeType::HeightOutput, NodeType::OcclusionOutput, NodeType::RoughnessOutput, NodeType::MetallicOutput}) {
@@ -50,19 +48,16 @@ TEST(TextureProcedural, RoundTripPreviewAndCacheInvalidation) {
         ASSERT_TRUE(evaluator.evaluate(r,cached,d)); ASSERT_TRUE(evaluateSrgb8(r,full,d,true)); EXPECT_EQ(cached.pixels,full.pixels);
         const auto path=std::filesystem::temp_directory_path()/"texture-procedural-parity.png";
         ASSERT_TRUE(writePng(path,image,d));
-        std::ifstream png(path,std::ios::binary);
-        std::vector<unsigned char> encoded((std::istreambuf_iterator<char>(png)),{}); png.close();
-        int w=0,h=0,channels=0;
-        auto* decoded=stbi_load_from_memory(encoded.data(),int(encoded.size()),&w,&h,&channels,4);
-        ASSERT_NE(decoded,nullptr); ASSERT_EQ(w,512); ASSERT_EQ(h,512);
+        auto decoded=Phantom::Graphics::readRgba8(path);
+        ASSERT_TRUE(decoded); ASSERT_EQ(decoded->width,512); ASSERT_EQ(decoded->height,512);
         bool same=true;
         for(size_t i=0;i<image.pixels.size();++i) {
             for(size_t k=0;k<4;++k) {
                 const size_t source=k==0 ? 2 : k==2 ? 0 : k;
-                if(cached.pixels[i*4+k]!=decoded[i*4+source]) same=false;
+                if(cached.pixels[i*4+k]!=decoded->pixels[i*4+source]) same=false;
             }
         }
-        EXPECT_TRUE(same); stbi_image_free(decoded); std::filesystem::remove(path);
+        EXPECT_TRUE(same); std::filesystem::remove(path);
         auto compare=[&] {
             ASSERT_TRUE(evaluator.evaluate(r,cached,d))<<d;
             ASSERT_TRUE(evaluateSrgb8(r,full,d,true))<<d; EXPECT_EQ(cached.pixels,full.pixels);
@@ -159,10 +154,10 @@ TEST(TextureEvaluator, GradientCheckerAndSrgbPng) {
     Image gray; gray.width=gray.height=1; gray.pixels={{0.5f,0.5f,0.5f,0.5f}};
     auto path=std::filesystem::temp_directory_path()/"cglib-texture-srgb.png";
     ASSERT_TRUE(writePng(path,gray,d));
-    std::ifstream file(path,std::ios::binary); std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(file)),{}); file.close();
-    int w=0,h=0,channels=0; auto* pixels=stbi_load_from_memory(bytes.data(),int(bytes.size()),&w,&h,&channels,4);
-    ASSERT_NE(pixels,nullptr); EXPECT_EQ(w,1); EXPECT_EQ(h,1); EXPECT_EQ(pixels[0],188); EXPECT_EQ(pixels[3],128);
-    stbi_image_free(pixels); std::filesystem::remove(path);
+    auto decoded=Phantom::Graphics::readRgba8(path);
+    ASSERT_TRUE(decoded); EXPECT_EQ(decoded->width,1); EXPECT_EQ(decoded->height,1);
+    EXPECT_EQ(decoded->pixels[0],188); EXPECT_EQ(decoded->pixels[3],128);
+    std::filesystem::remove(path);
     Recipe loaded; std::string json; ASSERT_TRUE(serialize(r,json,d));
     auto pos=json.find("\"resolution\": 512"); ASSERT_NE(pos,std::string::npos);
     json.replace(pos,17,"\"resolution\": 512.5"); EXPECT_FALSE(deserialize(json,loaded,d));
@@ -217,11 +212,9 @@ TEST(TexturePreview, PackedBytesMatchFloatEvaluationPngAndCancellation) {
     ASSERT_TRUE(evaluateSrgb8(r,rgba,d,false))<<d;
     auto path=std::filesystem::temp_directory_path()/"cglib-texture-preview.png";
     ASSERT_TRUE(writePng(path,linear,d));
-    std::ifstream file(path,std::ios::binary); std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(file)),{}); file.close();
-    int w=0,h=0,channels=0;
-    auto* decoded=stbi_load_from_memory(bytes.data(),int(bytes.size()),&w,&h,&channels,4);
-    ASSERT_NE(decoded,nullptr); ASSERT_EQ(w,1024); ASSERT_EQ(h,1024);
-    std::vector<uint8_t> expected(decoded,decoded+size_t(w)*h*4); stbi_image_free(decoded);
+    auto decoded=Phantom::Graphics::readRgba8(path);
+    ASSERT_TRUE(decoded); ASSERT_EQ(decoded->width,1024); ASSERT_EQ(decoded->height,1024);
+    auto& expected=decoded->pixels;
     EXPECT_EQ(rgba.pixels,expected);
     for(size_t p=0;p<expected.size();p+=4) std::swap(expected[p],expected[p+2]);
     EXPECT_EQ(preview.pixels,expected);

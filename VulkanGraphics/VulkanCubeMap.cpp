@@ -4,10 +4,7 @@
 #include "VulkanImage.h"
 #include "detail/VkCheckInternal.h"
 
-// Keep this decoder local: applications can also link GraphicsCore's image reader.
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
-#include "../ThirdParty/stb/stb_image.h"
+#include "../Graphics/Core/ImageCodec.h"
 
 #include <cstring>
 #include <vector>
@@ -39,7 +36,7 @@ bool VulkanCubeMap::createSampler(VkDevice device)
 }
 
 // ---------------------------------------------------------------------------
-// create: load 6 faces with stb_image
+// create: load six RGBA faces
 // ---------------------------------------------------------------------------
 
 bool VulkanCubeMap::create(const VulkanContext& ctx,
@@ -50,42 +47,29 @@ bool VulkanCubeMap::create(const VulkanContext& ctx,
     // Re-creating a live object releases the previous handles first (no leak).
     destroy(device);
 
-    // Load 6 faces
     int faceW = 0, faceH = 0;
-    std::array<stbi_uc*, 6> faceData{};
-
-    for (int i = 0; i < 6; ++i) {
-        int w, h, ch;
-        faceData[i] = stbi_load(facePaths[i].c_str(), &w, &h, &ch, STBI_rgb_alpha);
-        if (!faceData[i]) {
-            for (int j = 0; j < i; ++j) stbi_image_free(faceData[j]);
-            std::fprintf(stderr, "[VKG] VulkanCubeMap: failed to load %s\n", facePaths[i].c_str());
+    std::vector<uint8_t> packed;
+    for (const auto& path : facePaths) {
+        auto face = Graphics::readRgba8(path);
+        if (!face) {
+            std::fprintf(stderr, "[VKG] VulkanCubeMap: failed to load %s\n", path.c_str());
             return false;
         }
-        if (i == 0) {
-            faceW = w;
-            faceH = h;
+        if (packed.empty()) {
+            faceW = face->width;
+            faceH = face->height;
             if (faceW <= 0 || faceH <= 0 || faceW != faceH) {
-                stbi_image_free(faceData[i]);
                 std::fprintf(stderr, "[VKG] VulkanCubeMap: faces must be non-empty square images\n");
                 return false;
             }
-        } else if (w != faceW || h != faceH) {
-            for (int j = 0; j <= i; ++j) stbi_image_free(faceData[j]);
-            std::fprintf(stderr,
-                         "[VKG] VulkanCubeMap: face dimensions differ (%s is %dx%d, expected %dx%d)\n",
-                         facePaths[i].c_str(), w, h, faceW, faceH);
+            if (face->pixels.size() > packed.max_size() / facePaths.size()) return false;
+            packed.reserve(face->pixels.size() * facePaths.size());
+        } else if (face->width != faceW || face->height != faceH) {
+            std::fprintf(stderr, "[VKG] VulkanCubeMap: face dimensions differ (%s is %dx%d, expected %dx%d)\n",
+                path.c_str(), face->width, face->height, faceW, faceH);
             return false;
         }
-    }
-
-    // Pack the six decoded faces back to back, free the decoder buffers, then let the shared
-    // helper own staging/image/view (it releases everything and leaves null handles on failure).
-    const size_t faceBytes = static_cast<size_t>(faceW) * faceH * 4;
-    std::vector<uint8_t> packed(faceBytes * 6);
-    for (int i = 0; i < 6; ++i) {
-        std::memcpy(packed.data() + faceBytes * i, faceData[i], faceBytes);
-        stbi_image_free(faceData[i]);
+        packed.insert(packed.end(), face->pixels.begin(), face->pixels.end());
     }
 
     if (!VulkanImage::createCubeFromFacesRGBA8(ctx, pool, packed.data(), static_cast<uint32_t>(faceW),
@@ -101,7 +85,7 @@ bool VulkanCubeMap::create(const VulkanContext& ctx,
 }
 
 // ---------------------------------------------------------------------------
-// createDummy: 1x1 black cubemap (no stb_image required)
+// createDummy: 1x1 black cubemap
 // ---------------------------------------------------------------------------
 
 bool VulkanCubeMap::createDummy(const VulkanContext& ctx, const VulkanCommandPool& pool)

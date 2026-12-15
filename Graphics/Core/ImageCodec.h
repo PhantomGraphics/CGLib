@@ -1,0 +1,25 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <iosfwd>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace Phantom::Graphics {
+
+struct RgbaImage {
+    int width, height;
+    std::vector<uint8_t> pixels;
+};
+
+// Decoders preserve the encoded row order and return packed, straight-alpha RGBA8.
+std::optional<RgbaImage> decodeRgba8(std::span<const uint8_t> encoded);
+std::optional<RgbaImage> readRgba8(const std::filesystem::path& path);
+bool canDecodeImage(const std::filesystem::path& path);
+
+// Accepts packed RGBA8 pixels. The caller supplies the desired RGB encoding.
+bool writePngRgba8(std::ostream& output, std::span<const uint8_t> pixels, int width, int height);
+
+}

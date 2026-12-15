@@ -123,6 +123,8 @@ function(phantom_add_vulkangraphics_core)
         ${CGLIB_ROOT}/ThirdParty/glm
         ${CGLIB_ROOT}/ThirdParty/VulkanMemoryAllocator
     )
+    phantom_add_graphics_core()
+    target_link_libraries(VulkanGraphicsCore PUBLIC GraphicsCore)
     target_compile_options(VulkanGraphicsCore PRIVATE ${PHANTOM_WARN_FLAGS})
     target_compile_features(VulkanGraphicsCore PUBLIC cxx_std_20)
 endfunction()

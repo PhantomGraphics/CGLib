@@ -4,8 +4,7 @@
 #include "CGLib/VulkanGraphics/VulkanCommandPool.h"
 #include "CGLib/VulkanGraphics/VulkanImage.h"
 
-// stb_image implementation is provided by VulkanGraphics.lib (VulkanCubeMap.cpp).
-#include <stb_image.h>
+#include "CGLib/Graphics/Core/ImageCodec.h"
 
 #include <cstdio>
 
@@ -58,17 +57,14 @@ const GpuTexture& VulkanTextureHelper::load(
     // A path that already failed is not retried (it would re-read the file and log every call).
     if (failed_.count(absPath)) return fallback_;
 
-    int w = 0, h = 0, ch = 0;
-    uint8_t* pixels = stbi_load(absPath.c_str(), &w, &h, &ch, 4);
-    if (!pixels || w <= 0 || h <= 0) {
+    auto image = Phantom::Graphics::readRgba8(absPath);
+    if (!image) {
         std::fprintf(stderr, "[VulkanTextureHelper] Failed to load: %s\n", absPath.c_str());
-        if (pixels) stbi_image_free(pixels);
         failed_.insert(absPath);
         return fallback_;
     }
 
-    GpuTexture t = uploadPixels(ctx, pool, pixels, w, h);
-    stbi_image_free(pixels);
+    GpuTexture t = uploadPixels(ctx, pool, image->pixels.data(), image->width, image->height);
 
     if (t.image == VK_NULL_HANDLE) {
         failed_.insert(absPath);

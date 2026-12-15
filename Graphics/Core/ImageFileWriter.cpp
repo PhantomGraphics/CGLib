@@ -1,4 +1,8 @@
 ﻿#include "ImageFileWriter.h"
+#include "ImageCodec.h"
+
+#include <limits>
+#include <ostream>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../../ThirdParty/stb/stb_image_write.h"
@@ -59,4 +63,13 @@ bool ImageFileWriter::write(const std::string& filepath, const Graphics::Imageuc
 	}
 
 	return result != 0;
+}
+bool Phantom::Graphics::writePngRgba8(std::ostream& output, std::span<const uint8_t> pixels, int width, int height)
+{
+    if (!output || width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() / 4 ||
+        pixels.size() != static_cast<uint64_t>(width) * height * 4) return false;
+    const auto write = [](void* context, void* data, int size) {
+        static_cast<std::ostream*>(context)->write(static_cast<const char*>(data), size);
+    };
+    return stbi_write_png_to_func(write, &output, width, height, 4, pixels.data(), width * 4) != 0 && output.good();
 }

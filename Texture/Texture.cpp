@@ -10,9 +10,7 @@
 #include <tuple>
 #include <thread>
 #include <nlohmann/json.hpp>
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#define STB_IMAGE_WRITE_STATIC
-#include <stb/stb_image_write.h>
+#include "../Graphics/Core/ImageCodec.h"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -492,8 +490,7 @@ bool writePng(const std::filesystem::path& path, const Image& image, std::string
         bytes.push_back(encode(c[k],k<3));
     }
     std::ofstream f(path,std::ios::binary); if (!f) return fail(d,"Cannot open PNG");
-    auto callback=[](void* ctx,void* data,int size){static_cast<std::ofstream*>(ctx)->write(static_cast<char*>(data),size);};
-    int ok=stbi_write_png_to_func(callback,&f,int(image.width),int(image.height),4,bytes.data(),int(image.width*4));
+    const bool ok=Graphics::writePngRgba8(f, bytes, static_cast<int>(image.width), static_cast<int>(image.height));
     f.close(); if (!ok || !f) return fail(d,"Cannot write PNG"); d.clear(); return true;
 }
 Recipe example() {

@@ -1,7 +1,5 @@
 #include "ScreenshotCapture.h"
 
-#include "../../CGLib/ThirdParty/stb/stb_image_write.h"
-
 #include "../Graphics/Core/FastPng.h"
 
 #include <charconv>
