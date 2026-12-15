@@ -203,7 +203,8 @@ RigResult autoWeights(const AuthoredRig& rig, const RigMesh& mesh, const AutoWei
     if (options.maxBones < 1 || options.maxBones > 4) return RigResult::failure("maxBones must be 1 to 4");
     if (!std::isfinite(options.maxDistance) || options.maxDistance < 0.f) return RigResult::failure("maxDistance must be zero (no limit) or a positive number");
     if (!std::isfinite(options.centerTolerance) || options.centerTolerance < 0.f) return RigResult::failure("invalid centre tolerance");
-    std::map<uint32_t, int> side; // bone id -> +1 left (+X), -1 right (-X)
+    if (options.sideAxis < 0 || options.sideAxis > 2) return RigResult::failure("sideAxis must be 0 (X), 1 (Y) or 2 (Z)");
+    std::map<uint32_t, int> side; // bone id -> +1 left (+ side), -1 right (- side)
     for (uint32_t id : options.leftBones) {
         if (!rig.find(id)) return RigResult::failure("the left group names a bone that does not exist");
         side[id] = 1;
@@ -224,8 +225,8 @@ RigResult autoWeights(const AuthoredRig& rig, const RigMesh& mesh, const AutoWei
     result.binding.weights.resize(pos.size());
     std::vector<std::pair<double, uint32_t>> eligible, everything;
     for (size_t vi = 0; vi < pos.size(); ++vi) {
-        const float x = pos[vi].x;
-        const int vertexSide = x > options.centerTolerance ? 1 : x < -options.centerTolerance ? -1 : 0;
+        const float offset = pos[vi][options.sideAxis];
+        const int vertexSide = offset > options.centerTolerance ? 1 : offset < -options.centerTolerance ? -1 : 0;
         eligible.clear();
         everything.clear();
         for (const AuthoredBone& b : rig.bones()) {

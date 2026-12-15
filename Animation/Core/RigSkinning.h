@@ -43,17 +43,19 @@ struct BrushSample {
 
 // Settings of the limited automatic weights. Method::Distance is the original behaviour (every other field is ignored).
 // Method::Limited picks, for each vertex, the nearest bones (distance to the head-tail segment) that are allowed on its side of
-// the rig's X = 0 plane and no farther than maxDistance, at most maxBones of them, weighted by inverse squared distance.
+// the rig's side plane (X = 0 unless sideAxis says otherwise) and no farther than maxDistance, at most maxBones of them, weighted by inverse squared distance.
 struct AutoWeightOptions {
     enum class Method { Distance = 0, Limited = 1 };
     Method method = Method::Distance;
     float  maxDistance = 0.f;          // rig units; 0 = no distance limit
     int    maxBones = 4;               // candidate bones per vertex, 1..4
-    // Side groups, as bone ids. A leftBones bone only influences vertices on the +X side of the X = 0 plane, a rightBones bone only the -X
-    // side. Bones in neither group (the centre line) and vertices within centerTolerance of the plane are not restricted.
+    // Side groups, as bone ids. A leftBones bone only influences vertices on the + side of the plane through the rig origin across sideAxis,
+    // a rightBones bone only the - side. Bones in neither group (the centre line) and vertices within centerTolerance of the plane are not
+    // restricted.
     std::vector<uint32_t> leftBones;
     std::vector<uint32_t> rightBones;
     float  centerTolerance = 1.0e-4f;
+    int    sideAxis = 0;               // axis the side plane is across: 0 = X, 1 = Y, 2 = Z
 };
 
 // A vertex that no allowed bone reaches keeps a nearest-bone fallback in `binding` (so the mesh still draws) and is listed in `unassigned`

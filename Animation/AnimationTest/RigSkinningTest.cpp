@@ -417,6 +417,29 @@ TEST(AutoWeightsTest, SideGroupsKeepTheOppositeArmOut)
     EXPECT_TRUE(grouped.unassigned.empty());
 }
 
+TEST(AutoWeightsTest, SideAxisPutsTheGroupsAcrossAnotherPlane)
+{
+    AuthoredRig rig;
+    const uint32_t left = rig.addBone("LegL", {0, 0, 1.f}, {0, 1.f, 1.f}).id;
+    const uint32_t right = rig.addBone("LegR", {0, 0, -0.1f}, {0, 1.f, -0.1f}).id;
+    const RigMesh mesh = pointsMesh({{0.f, 0.5f, 0.4f}});
+    AutoWeightOptions options;
+    options.method = AutoWeightOptions::Method::Limited;
+    options.leftBones = {left};
+    options.rightBones = {right};
+    AutoWeightResult acrossX; // the point is on the X = 0 plane, so both legs reach it
+    ASSERT_TRUE(RS::autoWeights(rig, mesh, options, acrossX));
+    EXPECT_GT(weightOf(acrossX.binding.weights[sourceAt(mesh, 0)], right), 0.f);
+    options.sideAxis = 2;
+    AutoWeightResult acrossZ;
+    ASSERT_TRUE(RS::autoWeights(rig, mesh, options, acrossZ));
+    EXPECT_EQ(weightOf(acrossZ.binding.weights[sourceAt(mesh, 0)], right), 0.f);
+    EXPECT_NEAR(weightOf(acrossZ.binding.weights[sourceAt(mesh, 0)], left), 1.f, 1e-6f);
+    options.sideAxis = 3;
+    AutoWeightResult refused;
+    EXPECT_FALSE(RS::autoWeights(rig, mesh, options, refused));
+}
+
 TEST(AutoWeightsTest, CentreBonesAndThePlaneServeBothSides)
 {
     AuthoredRig rig;
