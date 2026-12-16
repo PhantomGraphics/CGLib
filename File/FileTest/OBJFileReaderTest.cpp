@@ -66,7 +66,8 @@ TEST(OBJFileReaderTest, TestNegativeReferenceNumber)
 	const auto& obj = reader.getOBJ();
 	EXPECT_EQ(4, obj.positions.size());
 	EXPECT_EQ(1, obj.groups.size());
-	EXPECT_EQ(1, obj.groups[0].faces.size());
+	ASSERT_EQ(1, obj.groups[0].faces.size());
+	EXPECT_EQ((std::vector<unsigned int>{1, 2, 3, 4}), obj.groups[0].faces[0].positionIndices);
 }
 
 TEST(OBJFileReaderTest, TestExampleGroups)
@@ -146,6 +147,7 @@ TEST(OBJFileReaderTest, TestExampleTextureMappedSquare)
 TEST(OBJFileReaderTest, TestReadGroup)
 {
 	std::stringstream stream;
+	for (int i = 0; i < 8; ++i) stream << "v " << i << " 0 0\n";
 	stream
 		<< "g" << std::endl
 		<< "f 1//1 2//1 4//1 3//1" << std::endl
@@ -277,4 +279,26 @@ TEST(OBJFileReaderTest, MissingMtllibDoesNotFailObjRead)
 	EXPECT_TRUE(obj.mtl.materials.empty());
 
 	std::filesystem::remove_all(dir);
+}
+TEST(OBJFileReaderTest, ResolvesRelativeAttributesAndSplitsMaterialRuns)
+{
+    std::stringstream stream(
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\n"
+        "o\tNamed Object\nusemtl First Material\n"
+        "f -3/-1/-1 -2/-1/-1 -1/-1/-1 # comment\n"
+        "usemtl Second Material\nf 1 2 3\n");
+    OBJFileReader reader;
+    ASSERT_TRUE(reader.read(stream));
+    EXPECT_TRUE(reader.warnings().empty());
+    const auto obj = reader.getOBJ();
+    ASSERT_EQ(2u, obj.groups.size());
+    EXPECT_EQ("Named Object", obj.groups[0].name);
+    EXPECT_EQ("Named Object", obj.groups[1].name);
+    EXPECT_EQ("First Material", obj.groups[0].usemtl);
+    EXPECT_EQ("Second Material", obj.groups[1].usemtl);
+    ASSERT_EQ(1u, obj.groups[0].faces.size());
+    const auto& face = obj.groups[0].faces[0];
+    EXPECT_EQ((std::vector<unsigned int>{1, 2, 3}), face.positionIndices);
+    EXPECT_EQ((std::vector<int>{1, 1, 1}), face.texCoordIndices);
+    EXPECT_EQ((std::vector<int>{1, 1, 1}), face.normalIndices);
 }

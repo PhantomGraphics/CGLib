@@ -1,91 +1,78 @@
-#define _CRT_SECURE_NO_DEPRECATE
 #include "MTLFileReader.h"
+#include "WavefrontText.h"
 
-#include "Helper.h"
+namespace Phantom::File {
+namespace {
+using namespace WavefrontText;
 
-#include <vector>
+bool readColor(const Tokens& tokens, Graphics::ColorRGBAf& color)
+{
+    glm::vec3 value;
+    if (!readVector(tokens, value)) return false;
+    color = Graphics::ColorRGBAf(value.x, value.y, value.z, 0.f);
+    return true;
+}
 
-#include <cassert>
+bool readScalar(const Tokens& tokens, float& value)
+{
+    float parsed;
+    if (tokens.size() < 2 || !parseNumber(tokens[1], parsed) || !std::isfinite(parsed)) return false;
+    value = parsed;
+    return true;
+}
 
-#include <string>
-
-#include "CGLib/Graphics/Core/ColorRGBA.h"
-
-
-using namespace Phantom::Graphics;
-using namespace Phantom::File;
+std::string texturePath(const Tokens& tokens)
+{
+    if (tokens.size() < 2) return {};
+    if (tokens[1].starts_with('-')) return std::string(tokens.back());
+    return joinArguments(tokens);
+}
+}
 
 bool MTLFileReader::read(const std::filesystem::path& filePath)
 {
-	std::ifstream stream;
-	stream.open(filePath);
-
-	if (!stream.is_open()) {
-		return false;
-	}
-
-	return read(stream);
+    std::ifstream stream(filePath);
+    return stream && read(stream);
 }
 
 bool MTLFileReader::read(std::istream& stream)
 {
-	std::string str;
-
-	std::string comment;
-
-	std::string header = Helper::read< std::string >(stream);
-
-	while (!stream.eof()) {
-		if (header.front() == '#') {
-			//std::getline( stream, header );
-		}
-		else if (header == "newmtl") {
-			MTL mtl;
-			mtl.name = Helper::read<std::string>(stream);
-			this->mtl.materials.push_back(mtl);
-			std::getline(stream, header);
-		}
-		else if (header == "Ka") {
-			this->mtl.materials.back().ambient = Helper::readColorRGB(stream);
-		}
-		else if (header == "Kd") {
-			this->mtl.materials.back().diffuse = Helper::readColorRGB(stream);
-		}
-		else if (header == "Ks") {
-			this->mtl.materials.back().specular = Helper::readColorRGB(stream);
-		}
-		else if (header == "Ns") {
-			this->mtl.materials.back().specularExponent = Helper::read< float >(stream);
-		}
-		else if (header == "d" || header == "Tr") {
-			this->mtl.materials.back().transparent = Helper::read<float>(stream);
-		}
-		else if (header == "map_Ka") {
-			this->mtl.materials.back().ambientTexture = Helper::read< std::string >(stream);
-		}
-		else if (header == "map_Kd") {
-			std::string str = Helper::read< std::string >(stream);
-			this->mtl.materials.back().diffuseTexture = str;
-		}
-		else if (header == "map_Ks") {
-			this->mtl.materials.back().shininessTexture = Helper::read< std::string >(stream);
-		}
-		else if (header == "map_Ns") {
-			const std::string& filename = Helper::read< std::string >(stream);
-		}
-		else if (header == "map_d") {
-			const std::string& filename = Helper::read< std::string >(stream);
-		}
-		else if (header == "map_bump" || header == "bump") {
-			this->mtl.materials.back().bumpTexture = Helper::read< std::string >(stream);
-		}
-		else if (header == "illum") {
-			this->mtl.materials.back().illumination = MTL::Illumination(Helper::read< int >(stream));
-		}
-		else if (header == "Ni") {
-			this->mtl.materials.back().opticalDensity = Helper::read<float>(stream);
-		}
-		stream >> header;
-	}
-	return true;
+    MTLFile next;
+    std::string line;
+    Tokens tokens;
+    bool first = true;
+    while (std::getline(stream, line)) {
+        if (first) skipBom(line);
+        first = false;
+        if (line.find('\0') != line.npos) return false;
+        tokenize(line, tokens);
+        if (tokens.empty()) continue;
+        const auto key = tokens[0];
+        if (key == "newmtl") {
+            next.materials.emplace_back().name = joinArguments(tokens);
+            continue;
+        }
+        if (next.materials.empty()) continue;
+        auto& material = next.materials.back();
+        if (key == "Ka") readColor(tokens, material.ambient);
+        else if (key == "Kd") {
+            if (readColor(tokens, material.diffuse)) material.hasDiffuse = true;
+        } else if (key == "Ks") readColor(tokens, material.specular);
+        else if (key == "Ns") {
+            if (readScalar(tokens, material.specularExponent)) material.hasSpecularExponent = true;
+        } else if (key == "d" || key == "Tr") readScalar(tokens, material.transparent);
+        else if (key == "Ni") readScalar(tokens, material.opticalDensity);
+        else if (key == "map_Ka") material.ambientTexture = texturePath(tokens);
+        else if (key == "map_Kd") material.diffuseTexture = texturePath(tokens);
+        else if (key == "map_Ks") material.shininessTexture = texturePath(tokens);
+        else if (key == "map_bump" || key == "bump") material.bumpTexture = texturePath(tokens);
+        else if (key == "illum" && tokens.size() > 1) {
+            int model;
+            if (parseNumber(tokens[1], model)) material.illumination = static_cast<MTL::Illumination>(model);
+        }
+    }
+    if (!stream.eof() || stream.bad()) return false;
+    mtl = std::move(next);
+    return true;
+}
 }

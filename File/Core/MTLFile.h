@@ -62,6 +62,9 @@ public:
 	std::string shininessTexture;      ///< Shininess texture file path (map_Ns).
 	std::string bumpTexture;           ///< Bump map file path (map_bump).
 
+	bool hasDiffuse = false;           ///< Whether the file supplied a valid Kd.
+	bool hasSpecularExponent = false;  ///< Whether the file supplied a valid Ns.
+
 	Illumination illumination;         ///< Illumination model (illum).
 };
 

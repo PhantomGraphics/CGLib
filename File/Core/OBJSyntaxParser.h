@@ -2,6 +2,8 @@
 
 #include "OBJFile.h"
 #include <optional>
+#include <span>
+#include <string_view>
 
 namespace Phantom {
 	namespace File {
@@ -15,11 +17,10 @@ public:
 	/// @return The parsed OBJFace object, or std::nullopt if the line is malformed.
 	static std::optional<OBJFace> parseFaceLine(const std::string& line);
 
-private:
 	/// @brief Builds an OBJFace from a token list.
 	/// @param strs Token list.
 	/// @return The constructed OBJFace object, or std::nullopt if a token is malformed.
-	static std::optional<OBJFace> parseFace(std::vector< std::string >& strs);
+	static std::optional<OBJFace> parseFace(std::span<const std::string_view> strs, const OBJFile* references);
 };
 
 	}

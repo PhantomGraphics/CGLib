@@ -9,7 +9,7 @@ namespace {
 // Fan-triangulates one OBJFace, appending one (position, normal, uv) triple per triangle corner
 // to the flattened out-arrays. Skips the whole face (rather than emitting a partial/degenerate
 // triangle) if any position reference is missing or out of range. OBJFace indices are stored
-// 1-based (raw from the file, see OBJSyntaxParser); -1 in normalIndices/texCoordIndices marks
+// 1-based after resolving relative references; -1 in normalIndices/texCoordIndices marks
 // "absent" (OBJFileReader's own sentinel).
 void appendFace(const OBJFile& obj, const OBJFace& face,
                  std::vector<glm::vec3>& positions,

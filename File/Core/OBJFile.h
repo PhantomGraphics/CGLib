@@ -12,9 +12,10 @@ namespace Phantom {
 /// @brief Holds the index data of a single OBJ face.
 struct OBJFace
 {
-	std::vector<unsigned int> positionIndices; ///< Vertex position indices.
+	std::vector<unsigned int> positionIndices; ///< One-based vertex position indices.
 	std::vector<int> normalIndices;            ///< Normal indices (-1 if absent).
 	std::vector<int> texCoordIndices;          ///< Texture coordinate indices (-1 if absent).
+	size_t sourceLine = 0;                    ///< Source line for diagnostics when read from a file.
 };
 
 /// @brief Holds the data of an OBJ group.
@@ -37,7 +38,7 @@ struct OBJFile
 	std::vector< OBJGroup > groups;            ///< Groups.
 	std::vector< std::string > mtllibs;        ///< Referenced MTL file names.
 
-	MTLFile mtl;                               ///< Materials loaded from the referenced MTL files (empty when read from a stream).
+	MTLFile mtl;                               ///< Materials loaded from the referenced MTL files (empty when read without a material directory).
 };
 
 	}

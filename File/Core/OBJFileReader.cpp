@@ -1,183 +1,124 @@
 #include "OBJFileReader.h"
-
-#include <fstream>
-#include <cassert>
-#include <vector>
-#include <charconv>
-#include <cstdio>
-
-#include "CGLib/Math/Core/Vector3d.h"
-
 #include "OBJSyntaxParser.h"
 #include "MTLFileReader.h"
+#include "WavefrontText.h"
 
-#include "Helper.h"
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#include <limits>
+#endif
 
-#include <string>
-#include <sstream>
-
-using namespace Phantom::Math;
-using namespace Phantom::Graphics;
-using namespace Phantom::File;
-
+namespace Phantom::File {
 namespace {
-	bool parseFloatToken(const std::string& s, float& out)
-	{
-		const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
-		return ec == std::errc{};
-	}
+using namespace WavefrontText;
+
+bool loadMaterials(const std::filesystem::path& directory, const std::string& name, MTLFile& materials)
+{
+#ifdef _WIN32
+    if (name.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.data(),
+            static_cast<int>(name.size()), nullptr, 0) == 0) return false;
+#endif
+    MTLFileReader reader;
+    if (!reader.read(directory / std::filesystem::path(std::u8string(name.begin(), name.end())))) return false;
+    auto loaded = reader.getMTL();
+    materials.materials.insert(materials.materials.end(),
+        std::make_move_iterator(loaded.materials.begin()), std::make_move_iterator(loaded.materials.end()));
+    return true;
+}
 }
 
 bool OBJFileReader::read(const std::filesystem::path& filePath)
 {
-	std::ifstream stream;
-	stream.open(filePath);
-
-	if (!stream.is_open()) {
-		return false;
-	}
-
-	if (!read(stream)) {
-		return false;
-	}
-
-	// mtllib はカレントディレクトリではなく OBJ ファイルと同じディレクトリからの相対パスとして解決する。
-	const auto baseDir = filePath.parent_path();
-	for (const auto& mtllibName : obj.mtllibs) {
-		MTLFileReader mtlReader;
-		if (mtlReader.read(baseDir / mtllibName)) {
-			const auto& loaded = mtlReader.getMTL().materials;
-			obj.mtl.materials.insert(obj.mtl.materials.end(), loaded.begin(), loaded.end());
-		}
-		else {
-			fprintf(stderr, "OBJFileReader: failed to load mtllib '%s'\n", mtllibName.c_str());
-		}
-	}
-
-	return true;
+    std::ifstream stream(filePath);
+    return stream && read(stream, filePath.parent_path());
 }
 
 bool OBJFileReader::read(std::istream& stream)
 {
-	obj = OBJFile();
-
-	std::string currentMtllibName;
-	auto currentGroup = OBJGroup();
-
-	while (!stream.eof()) {
-		std::string line;
-		std::getline(stream, line);
-		const auto strs = Helper::split(line, ' ');
-		if (strs.empty()) {
-			continue;
-		}
-
-		const auto header = strs.front();
-		if (header == "#") {
-		}
-		else if (header == "v") {
-			if (const auto v = readVertices(strs)) {
-				obj.positions.push_back(*v);
-			}
-			else {
-				fprintf(stderr, "OBJFileReader: skipping malformed 'v' line: %s\n", line.c_str());
-			}
-		}
-		else if (header == "vt") {
-			if (const auto v = readVector2d(strs)) {
-				obj.texCoords.push_back(*v);
-			}
-			else {
-				fprintf(stderr, "OBJFileReader: skipping malformed 'vt' line: %s\n", line.c_str());
-			}
-		}
-		else if (header == "vn" || header == "-vn") {
-			if (const auto v = readVector3d(strs)) {
-				obj.normals.push_back(*v);
-			}
-			else {
-				fprintf(stderr, "OBJFileReader: skipping malformed 'vn' line: %s\n", line.c_str());
-			}
-		}
-		else if (header == "mtllib") {
-			currentMtllibName = strs[1];
-			obj.mtllibs.push_back(currentMtllibName);
-		}
-		else if (header == "usemtl") {
-			currentGroup.usemtl = strs[1];
-		}
-		else if (header == "f") {
-			if (const auto face = OBJSyntaxParser::parseFaceLine(line)) {
-				currentGroup.faces.push_back(*face);
-			}
-			else {
-				fprintf(stderr, "OBJFileReader: skipping malformed 'f' line: %s\n", line.c_str());
-			}
-		}
-		else if (header == "g") {
-			// 先に現在グループを確定
-			if (!currentGroup.faces.empty() || !currentGroup.name.empty() || !currentGroup.usemtl.empty()) {
-				obj.groups.push_back(currentGroup);
-			}
-
-			// 新しいグループを開始
-			currentGroup = OBJGroup();
-			if (strs.size() >= 2) {
-				currentGroup.name = strs[1];
-			}
-		}
-	}
-
-	// 最終グループを確定
-	if (!currentGroup.faces.empty() || !currentGroup.name.empty() || !currentGroup.usemtl.empty()) {
-		obj.groups.push_back(currentGroup);
-	}
-
-	return true;
+    return read(stream, nullptr);
 }
 
-
-std::optional<Vector3df> OBJFileReader::readVertices(const std::vector<std::string>& strs)
+bool OBJFileReader::read(std::istream& stream, const std::filesystem::path& directory)
 {
-	if (strs.size() < 4) {
-		return std::nullopt;
-	}
-	float x, y, z;
-	if (!parseFloatToken(strs[1], x) || !parseFloatToken(strs[2], y) || !parseFloatToken(strs[3], z)) {
-		return std::nullopt;
-	}
-	return Vector3df(x, y, z);
+    return read(stream, &directory);
 }
 
-std::optional<Vector3df> OBJFileReader::readVector3d(const std::vector<std::string>& strs)
+bool OBJFileReader::read(std::istream& stream, const std::filesystem::path* directory)
 {
-	if (strs.size() < 3) {
-		return std::nullopt;
-	}
-	float u, v;
-	if (!parseFloatToken(strs[1], u) || !parseFloatToken(strs[2], v)) {
-		return std::nullopt;
-	}
-	if (strs.size() == 4) {
-		float w;
-		if (!parseFloatToken(strs[3], w)) {
-			return std::nullopt;
-		}
-		return Vector3df(u, v, w);
-	}
-	else {
-		return Vector3df(u, v, 0.0f);
-	}
+    OBJFile next;
+    OBJGroup group;
+    std::vector<std::string> warnings;
+    std::string line;
+    Tokens tokens;
+    size_t lineNumber = 0;
+    const auto warn = [&](std::string_view message) {
+        warnings.push_back("line " + std::to_string(lineNumber) + ": " + std::string(message));
+    };
+    const auto flushFaces = [&] {
+        if (!group.faces.empty()) next.groups.push_back({group.name, group.usemtl, std::move(group.faces)});
+        group.faces.clear();
+    };
+    while (std::getline(stream, line)) {
+        if (++lineNumber == 1) {
+            skipBom(line);
+            if (line.starts_with("\xff\xfe") || line.starts_with("\xfe\xff")) return false;
+        }
+        if (line.find('\0') != line.npos) return false;
+        tokenize(line, tokens);
+        if (tokens.empty()) continue;
+        const auto key = tokens[0];
+        if (key == "v" || key == "vn" || key == "-vn") {
+            Math::Vector3df value;
+            if (readVector(tokens, value)) (key == "v" ? next.positions : next.normals).push_back(value);
+            else warn(key == "v" ? "bad vertex" : "bad normal");
+        } else if (key == "vt") {
+            Math::Vector2df value;
+            if (readVector(tokens, value)) next.texCoords.push_back(value);
+            else warn("bad texcoord");
+        } else if (key == "f") {
+            if (auto face = OBJSyntaxParser::parseFace(tokens, &next)) {
+                face->sourceLine = lineNumber;
+                group.faces.push_back(std::move(*face));
+            } else {
+                warn(tokens.size() < 4 ? "face skipped (fewer than 3 corners)" : "face skipped (position index out of range)");
+            }
+        } else if (key == "g" || key == "o") {
+            if (!group.faces.empty() || !group.name.empty()) {
+                next.groups.push_back({group.name, group.usemtl, std::move(group.faces)});
+                group.faces.clear();
+            }
+            group.name = joinArguments(tokens);
+        } else if (key == "usemtl") {
+            auto name = joinArguments(tokens);
+            if (name != group.usemtl) flushFaces();
+            group.usemtl = std::move(name);
+        } else if (key == "mtllib" && tokens.size() > 1) {
+            auto name = joinArguments(tokens);
+            if (directory && !loadMaterials(*directory, name, next.mtl))
+                warnings.push_back("cannot read material library '" + name + "'");
+            next.mtllibs.push_back(std::move(name));
+        }
+    }
+    if (!stream.eof() || stream.bad()) return false;
+    if (!group.faces.empty() || !group.name.empty() || !group.usemtl.empty())
+        next.groups.push_back(std::move(group));
+    for (auto& meshGroup : next.groups) {
+        std::erase_if(meshGroup.faces, [&](const OBJFace& face) {
+            if (std::all_of(face.positionIndices.begin(), face.positionIndices.end(),
+                [&](unsigned int index) { return index <= next.positions.size(); })) return false;
+            warnings.push_back("line " + std::to_string(face.sourceLine) + ": face skipped (position index out of range)");
+            return true;
+        });
+    }
+    obj = std::move(next);
+    diagnostics = std::move(warnings);
+    return true;
 }
-
-std::optional<Vector2df> OBJFileReader::readVector2d(const std::vector<std::string>& strs)
-{
-	if (strs.size() < 3) {
-		return std::nullopt;
-	}
-	float u, v;
-	if (!parseFloatToken(strs[1], u) || !parseFloatToken(strs[2], v)) {
-		return std::nullopt;
-	}
-	return Vector2df(u, v);
 }

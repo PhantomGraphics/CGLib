@@ -22,10 +22,8 @@ public:
     // own fallback for primitives without a NORMAL/TEXCOORD_0 accessor, so an imported OBJ looks
     // the same whether or not it carried normals/UVs to begin with.
     //
-    // No material is assigned (GltfPrimitive::materialIndex stays -1); relative/negative OBJ
-    // index references are not resolved (matches OBJFileReader/OBJSyntaxParser's own existing
-    // limitation -- see PLAN's "スコープ外" section). Returns a document with no meshes if `obj`
-    // has no positions or no non-empty group.
+    // No material is assigned (GltfPrimitive::materialIndex stays -1). Returns a document with
+    // no meshes if the OBJ has no positions or no non-empty group.
     static GltfDocument convert(const Phantom::File::OBJFile& obj);
 };
 

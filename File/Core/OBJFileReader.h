@@ -2,7 +2,8 @@
 
 #include "OBJFile.h"
 #include <filesystem>
-#include <optional>
+#include <iosfwd>
+#include <utility>
 
 namespace Phantom {
 	namespace File {
@@ -22,28 +23,21 @@ public:
 	/// @return True on success, false on failure.
 	bool read(std::istream& stream);
 
+	/// @brief Reads OBJ data and resolves material library paths relative to the supplied directory.
+	bool read(std::istream& stream, const std::filesystem::path& directory);
+
+	const std::vector<std::string>& warnings() const { return diagnostics; }
+
 	/// @brief Returns the OBJ data read by the last read call.
 	/// @return The parsed OBJFile object.
-	OBJFile getOBJ() const { return obj; }
+	OBJFile getOBJ() const & { return obj; }
+	OBJFile getOBJ() && { return std::move(obj); }
 
 private:
+	bool read(std::istream& stream, const std::filesystem::path* directory);
 
-	/// @brief Parses a vertex position from a token list.
-	/// @param strs Token list.
-	/// @return The parsed 3D position vector, or std::nullopt if the tokens are malformed.
-	std::optional<Math::Vector3df> readVertices(const std::vector<std::string>& strs);
-
-	/// @brief Parses a 3D vector from a token list.
-	/// @param strs Token list.
-	/// @return The parsed 3D vector, or std::nullopt if the tokens are malformed.
-	std::optional<Math::Vector3df> readVector3d(const std::vector<std::string>& strs);
-
-	/// @brief Parses a 2D vector from a token list.
-	/// @param strs Token list.
-	/// @return The parsed 2D vector, or std::nullopt if the tokens are malformed.
-	std::optional<Math::Vector2df> readVector2d(const std::vector<std::string>& strs);
-
-	OBJFile obj; ///< Parsed OBJ data.
+	OBJFile obj;
+	std::vector<std::string> diagnostics;
 };
 
 	}
