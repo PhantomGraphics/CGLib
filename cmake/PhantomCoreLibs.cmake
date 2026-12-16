@@ -145,6 +145,7 @@ function(phantom_add_file_core)
         ${CGLIB_ROOT}/File/Core/OBJFileWriter.cpp
         ${CGLIB_ROOT}/File/Core/OBJSyntaxParser.cpp
         ${CGLIB_ROOT}/File/Core/PLYFileReader.cpp
+        ${CGLIB_ROOT}/File/Core/PlyStream.cpp
         ${CGLIB_ROOT}/File/Core/PLYFileWriter.cpp
         ${CGLIB_ROOT}/File/Core/PMDFileReader.cpp
         ${CGLIB_ROOT}/File/Core/PMXFileReader.cpp

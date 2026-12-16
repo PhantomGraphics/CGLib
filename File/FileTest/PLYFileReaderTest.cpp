@@ -192,3 +192,28 @@ TEST(PLYFileReaderTest, TestAsciiRoundTripWithFace)
 	EXPECT_EQ(1u, dst.faces[0][1]);
 	EXPECT_EQ(2u, dst.faces[0][2]);
 }
+TEST(PLYFileReaderTest, ReadsMixedBigEndianPropertiesAndSkipsEarlierElements)
+{
+    std::stringstream stream;
+    stream << "ply\nformat binary_big_endian 1.0\n"
+           << "element metadata 1\nproperty list uchar short values\n"
+           << "element vertex 1\nproperty uchar red\nproperty float x\n"
+           << "element face 1\nproperty uchar material\nproperty list ushort uint vertex_indices\n"
+           << "end_header\n";
+    const unsigned char body[] = {
+        1, 0x12, 0x34,               // metadata list
+        128, 0x3f, 0x80, 0, 0,      // vertex
+        7, 0, 1, 0, 0, 0, 0         // material and face index list
+    };
+    stream.write(reinterpret_cast<const char*>(body), sizeof(body));
+
+    PLYFileReader reader;
+    ASSERT_TRUE(reader.read(stream));
+    const auto file = reader.getPLY();
+    ASSERT_EQ(1u, file.vertices.size());
+    ASSERT_EQ(2u, file.properties.size());
+    EXPECT_FLOAT_EQ(128.f, file.vertices[0].getValueAs<float>(0));
+    EXPECT_FLOAT_EQ(1.f, file.vertices[0].getValueAs<float>(1));
+    ASSERT_EQ(1u, file.faces.size());
+    EXPECT_EQ(std::vector<unsigned int>{0}, file.faces[0]);
+}

@@ -28,21 +28,6 @@ public:
 	PLYFile getPLY() const { return ply; }
 
 private:
-	/// @brief Reads vertex and face data in ASCII format.
-	/// @param stream Input stream positioned at the start of data.
-	/// @param count Number of vertices to read.
-	/// @param faceCount Number of faces to read.
-	/// @return True on success, false on failure.
-	bool readAsciiData(std::istream& stream, const unsigned int count, const unsigned int faceCount);
-
-	/// @brief Reads vertex and face data in binary format.
-	/// @param stream Input stream positioned at the start of data.
-	/// @param count Number of vertices to read.
-	/// @param faceCount Number of faces to read.
-	/// @return True on success, false on failure.
-	bool readBinaryData(std::istream& stream, const unsigned int count, const unsigned int faceCount);
-
-private:
 	PLYFile ply; ///< Parsed PLY data.
 };
 

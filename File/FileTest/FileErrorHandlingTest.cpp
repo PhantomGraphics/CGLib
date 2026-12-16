@@ -99,7 +99,8 @@ TEST(FileErrorHandlingTest, TestPLYReadMalformedVertexCountFails)
     // Non-numeric vertex count in the header must not crash the reader
     // (previously an unguarded std::stoi would throw std::invalid_argument here).
     std::stringstream ss;
-    ss << "format ascii 1.0" << std::endl
+    ss << "ply" << std::endl
+       << "format ascii 1.0" << std::endl
        << "element vertex not_a_number" << std::endl
        << "property float x" << std::endl
        << "property float y" << std::endl
@@ -115,7 +116,8 @@ TEST(FileErrorHandlingTest, TestPLYReadMalformedVertexValueFails)
     // Non-numeric vertex value in the data section must not crash the reader
     // (previously an unguarded std::stof would throw std::invalid_argument here).
     std::stringstream ss;
-    ss << "format ascii 1.0" << std::endl
+    ss << "ply" << std::endl
+       << "format ascii 1.0" << std::endl
        << "element vertex 1" << std::endl
        << "property float x" << std::endl
        << "property float y" << std::endl
@@ -132,7 +134,8 @@ TEST(FileErrorHandlingTest, TestPLYReadFaceLineWithTooFewIndicesFails)
     // tokens actually present must not crash the reader (previously an
     // unguarded std::stoi/vector operator[] would misbehave here).
     std::stringstream ss;
-    ss << "format ascii 1.0" << std::endl
+    ss << "ply" << std::endl
+       << "format ascii 1.0" << std::endl
        << "element vertex 3" << std::endl
        << "property float x" << std::endl
        << "property float y" << std::endl
