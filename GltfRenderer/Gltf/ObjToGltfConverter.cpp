@@ -1,59 +1,24 @@
 #include "ObjToGltfConverter.h"
 #include "GltfAccessorBuilder.h"
+#include "CGLib/File/Core/OBJTriangulation.h"
 
 using namespace Phantom::Gltf;
 using namespace Phantom::File;
 
 namespace {
 
-// Fan-triangulates one OBJFace, appending one (position, normal, uv) triple per triangle corner
-// to the flattened out-arrays. Skips the whole face (rather than emitting a partial/degenerate
-// triangle) if any position reference is missing or out of range. OBJFace indices are stored
-// 1-based after resolving relative references; -1 in normalIndices/texCoordIndices marks
-// "absent" (OBJFileReader's own sentinel).
 void appendFace(const OBJFile& obj, const OBJFace& face,
                  std::vector<glm::vec3>& positions,
                  std::vector<glm::vec3>& normals,
                  std::vector<glm::vec2>& texCoords)
 {
-    const size_t n = face.positionIndices.size();
-    if (n < 3) return;
-
-    std::vector<glm::vec3> facePos(n);
-    std::vector<glm::vec3> faceNrm(n);
-    std::vector<glm::vec2> faceUv(n);
-    for (size_t c = 0; c < n; ++c) {
-        const unsigned int pi1 = face.positionIndices[c];
-        if (pi1 == 0 || pi1 > obj.positions.size()) return; // malformed face: skip entirely
-        const auto& p = obj.positions[pi1 - 1];
-        facePos[c] = glm::vec3(p.x, p.y, p.z);
-
-        faceNrm[c] = glm::vec3(0.f, 1.f, 0.f); // default: matches GltfImporter::extractPrimitive's fallback
-        if (c < face.normalIndices.size()) {
-            const int ni1 = face.normalIndices[c];
-            if (ni1 >= 1 && static_cast<size_t>(ni1) <= obj.normals.size()) {
-                const auto& nrm = obj.normals[ni1 - 1];
-                faceNrm[c] = glm::vec3(nrm.x, nrm.y, nrm.z);
-            }
+    forEachOBJTriangle(obj, face, [&](const auto& triangle) {
+        for (const auto& corner : triangle) {
+            positions.push_back(corner.position);
+            normals.push_back(corner.normal ? *corner.normal : glm::vec3(0.f, 1.f, 0.f));
+            texCoords.push_back(corner.texCoord);
         }
-
-        faceUv[c] = glm::vec2(0.f, 0.f);
-        if (c < face.texCoordIndices.size()) {
-            const int ti1 = face.texCoordIndices[c];
-            if (ti1 >= 1 && static_cast<size_t>(ti1) <= obj.texCoords.size()) {
-                const auto& uv = obj.texCoords[ti1 - 1];
-                faceUv[c] = glm::vec2(uv.x, uv.y);
-            }
-        }
-    }
-
-    for (size_t i = 1; i + 1 < n; ++i) {
-        for (size_t idx : { size_t(0), i, i + 1 }) {
-            positions.push_back(facePos[idx]);
-            normals.push_back(faceNrm[idx]);
-            texCoords.push_back(faceUv[idx]);
-        }
-    }
+    });
 }
 
 } // namespace

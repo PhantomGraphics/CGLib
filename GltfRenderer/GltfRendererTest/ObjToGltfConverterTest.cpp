@@ -132,15 +132,11 @@ TEST(ObjToGltfConverterTest, MultipleGroupsBecomeMultipleNodes)
 
 TEST(ObjToGltfConverterTest, OutOfRangePositionIndexSkipsFace)
 {
-    std::stringstream stream;
-    stream
-        << "v 0.0 0.0 0.0" << std::endl
-        << "v 1.0 0.0 0.0" << std::endl
-        << "v 0.0 1.0 0.0" << std::endl
-        << "f 1 2 99" << std::endl; // 99 is out of range
-    OBJFileReader reader;
-    reader.read(stream);
-    const OBJFile obj = reader.getOBJ();
+    OBJFile obj;
+    obj.positions = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}};
+    OBJFace face;
+    face.positionIndices = {1, 2, 3, 99};
+    obj.groups.push_back({"quad", "", {face}});
 
     GltfDocument doc = ObjToGltfConverter::convert(obj);
     EXPECT_TRUE(doc.meshes.empty());
