@@ -12,10 +12,16 @@ void appendFace(const OBJFile& obj, const OBJFace& face,
                  std::vector<glm::vec3>& normals,
                  std::vector<glm::vec2>& texCoords)
 {
+    glm::vec3 fallback(0.f, 1.f, 0.f);
+    bool firstTriangle = true;
     forEachOBJTriangle(obj, face, [&](const auto& triangle) {
+        if (firstTriangle) {
+            firstTriangle = false;
+            fallback = objFaceNormal(triangle);
+        }
         for (const auto& corner : triangle) {
             positions.push_back(corner.position);
-            normals.push_back(corner.normal ? *corner.normal : glm::vec3(0.f, 1.f, 0.f));
+            normals.push_back(corner.normal ? *corner.normal : fallback);
             texCoords.push_back(corner.texCoord);
         }
     });

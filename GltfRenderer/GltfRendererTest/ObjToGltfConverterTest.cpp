@@ -86,12 +86,12 @@ TEST(ObjToGltfConverterTest, SingleUnnamedGroupBecomesOneMeshOneNode)
     for (uint32_t i = 0; i < 6; ++i)
         EXPECT_EQ(i, idxView.get<uint32_t>(i));
 
-    // No normals/UVs in the source OBJ -> fallback values (matches GltfImporter::extractPrimitive).
+    // The quad is in the XY plane, so its face normal points along +Z.
     for (size_t i = 0; i < posView.count(); ++i) {
         glm::vec3 n = nrmView.get<glm::vec3>(i);
         EXPECT_FLOAT_EQ(0.f, n.x);
-        EXPECT_FLOAT_EQ(1.f, n.y);
-        EXPECT_FLOAT_EQ(0.f, n.z);
+        EXPECT_FLOAT_EQ(0.f, n.y);
+        EXPECT_FLOAT_EQ(1.f, n.z);
         glm::vec2 uv = uvView.get<glm::vec2>(i);
         EXPECT_FLOAT_EQ(0.f, uv.x);
         EXPECT_FLOAT_EQ(0.f, uv.y);

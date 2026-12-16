@@ -18,9 +18,8 @@ public:
     // buffer. A group name of "" is left as-is (glTF's own "unnamed mesh" convention) --
     // filename-based fallback naming, if desired, is the caller's concern.
     //
-    // Missing normals/UVs fall back to (0,1,0)/(0,0), matching GltfImporter::extractPrimitive()'s
-    // own fallback for primitives without a NORMAL/TEXCOORD_0 accessor, so an imported OBJ looks
-    // the same whether or not it carried normals/UVs to begin with.
+    // Missing normals use the face normal from its first triangle, with (0,1,0) for a
+    // degenerate first triangle. Missing UVs use (0,0).
     //
     // No material is assigned (GltfPrimitive::materialIndex stays -1). Returns a document with
     // no meshes if the OBJ has no positions or no non-empty group.
