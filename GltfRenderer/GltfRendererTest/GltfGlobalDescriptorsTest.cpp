@@ -41,12 +41,14 @@ TEST(GltfGlobalDescriptorsTest, GlobalBindingTable)
 TEST(GltfGlobalDescriptorsTest, MaterialBindingTable)
 {
     const auto b = GltfGlobalDescriptors::materialBindings();
-    ASSERT_EQ(6u, b.size());
-    EXPECT_EQ(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, find(b, 0)->descriptorType);
-    for (uint32_t i = 1; i <= 5; ++i) {
-        ASSERT_NE(nullptr, find(b, i));
-        EXPECT_EQ(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, find(b, i)->descriptorType) << i;
-        EXPECT_EQ(VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT), find(b, i)->stageFlags) << i;
+    ASSERT_EQ(7u, b.size());
+    for (uint32_t i = 0; i < b.size(); ++i) {
+        const auto* entry = find(b, i);
+        ASSERT_NE(nullptr, entry) << "missing binding " << i;
+        EXPECT_EQ(1u, entry->descriptorCount) << i;
+        EXPECT_EQ(i == 0 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            entry->descriptorType) << i;
+        EXPECT_EQ(VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT), entry->stageFlags) << i;
     }
 }
 
