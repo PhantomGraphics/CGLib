@@ -33,20 +33,27 @@ bool finite(Vector3df v)
 }
 
 bool emitFacet(Vector3df normal, const std::array<Vector3df, 3>& vertices,
-    const STLFileReader::FacetSink& sink, bool& emitted)
+    const STLFileReader::FacetSink& sink, bool& emitted, uint64_t index, STLFileReader::ReadReport* report)
 {
-    if (!std::all_of(vertices.begin(), vertices.end(), finite)) return true;
+    if (!std::all_of(vertices.begin(), vertices.end(), finite)) {
+        if (report) report->warnings.push_back("facet " + std::to_string(index) + ": a vertex is not finite, skipped");
+        return true;
+    }
     if (!finite(normal) || glm::dot(normal, normal) < 1e-24f) {
         const auto geometric = glm::cross(vertices[1] - vertices[0], vertices[2] - vertices[0]);
         const float squaredLength = glm::dot(geometric, geometric);
-        normal = squaredLength > 1e-24f ? geometric / std::sqrt(squaredLength) : Vector3df(0.f, 1.f, 0.f);
+        normal = squaredLength > 1e-24f && std::isfinite(squaredLength)
+            ? geometric / std::sqrt(squaredLength) : Vector3df(0.f, 1.f, 0.f);
+        if (report) report->warnings.push_back("facet " + std::to_string(index) +
+            ": the normal was zero or not finite, replaced by the geometric normal");
     }
     if (!finite(normal)) return false;
     emitted = true;
     return sink(STLFace(Triangle3df(vertices), normal));
 }
 
-bool parseBinary(std::istream& stream, const STLFileReader::FacetSink& sink, std::string* header = nullptr)
+bool parseBinary(std::istream& stream, const STLFileReader::FacetSink& sink, std::string* header = nullptr,
+    STLFileReader::ReadReport* report = nullptr)
 {
     std::array<uint8_t, 84> bytes;
     if (!stream.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) return false;
@@ -61,7 +68,7 @@ bool parseBinary(std::istream& stream, const STLFileReader::FacetSink& sink, std
         if (!stream.read(reinterpret_cast<char*>(facet.data()), facet.size())) return false;
         if (!emitFacet(binaryVector(facet.data()),
             {binaryVector(facet.data() + 12), binaryVector(facet.data() + 24), binaryVector(facet.data() + 36)},
-            sink, emitted)) return false;
+            sink, emitted, i, report)) return false;
     }
     return true;
 }
@@ -103,15 +110,18 @@ bool parseVector(std::string_view line, Vector3df& value)
     return true;
 }
 
-bool parseAscii(std::istream& stream, const STLFileReader::FacetSink& sink, std::string* header = nullptr)
+bool parseAscii(std::istream& stream, const STLFileReader::FacetSink& sink, std::string* header = nullptr,
+    STLFileReader::ReadReport* report = nullptr)
 {
     std::string line;
-    bool foundHeader = false, inFacet = false, sawFacet = false, sawEnd = false, emitted = false;
+    bool foundHeader = false, inFacet = false, sawEnd = false, emitted = false;
+    uint64_t facetCount = 0;
     Vector3df normal{};
     std::array<Vector3df, 3> corners{};
     size_t cornerCount = 0;
     const Vector3df invalid(std::numeric_limits<float>::quiet_NaN());
     while (std::getline(stream, line)) {
+        if (line.find('\0') != std::string::npos) return false;
         std::string_view arguments(line);
         const auto key = nextToken(arguments);
         if (key.empty()) continue;
@@ -125,29 +135,52 @@ bool parseAscii(std::istream& stream, const STLFileReader::FacetSink& sink, std:
             continue;
         }
         if (isKeyword(key, "facet")) {
+            if (inFacet && report)
+                report->warnings.push_back("facet " + std::to_string(facetCount - 1) + ": incomplete, skipped");
             inFacet = true;
-            sawFacet = true;
+            ++facetCount;
             cornerCount = 0;
             if (!isKeyword(nextToken(arguments), "normal") || !parseVector(arguments, normal)) normal = invalid;
-        } else if (inFacet && isKeyword(key, "vertex") && cornerCount <= corners.size()) {
+        } else if (inFacet && isKeyword(key, "vertex")) {
             if (cornerCount < corners.size() && !parseVector(arguments, corners[cornerCount])) corners[cornerCount] = invalid;
             ++cornerCount;
         } else if (inFacet && isKeyword(key, "endfacet")) {
-            if (cornerCount == corners.size() && !emitFacet(normal, corners, sink, emitted)) return false;
+            if (cornerCount == corners.size()) {
+                if (!emitFacet(normal, corners, sink, emitted, facetCount - 1, report)) return false;
+            } else if (report) {
+                report->warnings.push_back("facet " + std::to_string(facetCount - 1) + ": " +
+                    std::to_string(cornerCount) + " vertices instead of 3, skipped");
+            }
             inFacet = false;
         } else if (isKeyword(key, "endsolid")) {
             sawEnd = true;
         }
     }
-    return stream.eof() && !stream.bad() && foundHeader && (emitted || (!sawFacet && sawEnd));
+    if (!stream.eof() || stream.bad() || !foundHeader) return false;
+    if (report) {
+        if (inFacet) report->warnings.push_back("facet " + std::to_string(facetCount - 1) + ": incomplete, skipped");
+        if (facetCount == 0) report->warnings.push_back("the file holds no facets");
+        return true;
+    }
+    return emitted || (facetCount == 0 && sawEnd);
 }
 }
 
 bool STLFileReader::readFacets(const std::filesystem::path& path, const FacetSink& sink)
 {
     std::ifstream stream(path, std::ios::binary);
+    return stream && readFacets(stream, sink);
+}
+
+bool STLFileReader::readFacets(std::istream& stream, const FacetSink& sink, ReadReport* report)
+{
     if (!stream || !sink) return false;
-    return isBinary(stream) ? parseBinary(stream, sink) : parseAscii(stream, sink);
+    const bool binary = isBinary(stream);
+    if (report) {
+        report->binary = binary;
+        report->warnings.clear();
+    }
+    return binary ? parseBinary(stream, sink, nullptr, report) : parseAscii(stream, sink, nullptr, report);
 }
 
 bool STLFileReader::isBinary(const std::filesystem::path& filePath)

@@ -79,6 +79,21 @@ TEST(STLASCIIFileReaderTest, TestReadNan)
 	EXPECT_FALSE(isOk);
 }
 
+TEST(STLASCIIFileReaderTest, ReadFacetsReportsSkippedFacetsEvenWhenNoneAreValid)
+{
+    auto stream = getNanSample();
+    STLFileReader::ReadReport report;
+    size_t facets = 0;
+    EXPECT_TRUE(STLFileReader::readFacets(stream, [&](const STLFace&) {
+        ++facets;
+        return true;
+    }, &report));
+    EXPECT_FALSE(report.binary);
+    EXPECT_EQ(facets, 0u);
+    ASSERT_EQ(report.warnings.size(), 1u);
+    EXPECT_NE(report.warnings.front().find("not finite"), std::string::npos);
+}
+
 TEST(STLASCIIFileReaderTest, TestAsciiRoundTrip)
 {
 	STLFile src;

@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
+#include <string>
+#include <vector>
 #include "STLFile.h"
 
 namespace Phantom {
@@ -13,10 +15,18 @@ class STLFileReader
 {
 public:
 	using FacetSink = std::function<bool(const STLFace&)>;
+	struct ReadReport
+	{
+		bool binary = false;
+		std::vector<std::string> warnings;
+	};
 
 	/// @brief Detects the encoding and streams valid facets. Returning false from the sink aborts the read.
 	/// A read failure may occur after some facets have been delivered.
 	static bool readFacets(const std::filesystem::path& path, const FacetSink& sink);
+
+	/// A report records facet diagnostics and allows recovery when all ASCII facets were skipped.
+	static bool readFacets(std::istream& stream, const FacetSink& sink, ReadReport* report = nullptr);
 
 	/// @brief Determines whether a file is in binary STL format.
 	/// @param filePath Path to the STL file.
