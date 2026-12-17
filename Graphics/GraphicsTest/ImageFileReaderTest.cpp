@@ -6,6 +6,7 @@
 #include "../Core/Image.h"
 
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace Phantom::Graphics;
@@ -137,4 +138,23 @@ TEST(ImageFileReaderTest, ReadFailForNonexistentFile)
 	ImageFileReader reader;
 	const std::string path = "this_file_does_not_exist_hopefully.png";
 	EXPECT_FALSE(reader.read(path));
+}
+
+// 非 ASCII のパスは UTF-8 で渡される (C# の公開 API からの経路)。
+TEST(ImageFileReaderTest, ReadHdrFromUtf8Path)
+{
+	const std::filesystem::path path = std::filesystem::temp_directory_path()
+		/ std::filesystem::path(u8"phantom_環境マップ_test.hdr");
+	{
+		std::ofstream file(path, std::ios::binary);
+		file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n";
+		const unsigned char pixel[4] = { 128, 128, 128, 129 };	// RGBE: 1.0
+		file.write(reinterpret_cast<const char*>(pixel), sizeof(pixel));
+	}
+	const auto u8 = path.u8string();
+
+	HDRImageFileReader reader;
+	EXPECT_TRUE(reader.read(std::string(u8.begin(), u8.end())));
+
+	std::filesystem::remove(path);
 }

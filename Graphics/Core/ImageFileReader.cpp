@@ -4,11 +4,29 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <vector>
 
 #define STB_IMAGE_IMPLEMENTATION
+#define STBI_WINDOWS_UTF8
 #include "../../ThirdParty/stb/stb_image.h"
 
 using namespace Phantom::Graphics;
+
+namespace {
+// Paths are UTF-8. A caller holding a path in the system code page (argv of a viewer on Windows) is
+// still served: when the UTF-8 open fails, the file is opened again through the narrow stream API.
+std::vector<stbi_uc> readNarrowPath(const std::string& path)
+{
+	std::ifstream file(path, std::ios::binary | std::ios::ate);
+	if (!file) return {};
+	const auto size = file.tellg();
+	if (size <= 0 || size > std::numeric_limits<int>::max()) return {};
+	std::vector<stbi_uc> bytes(static_cast<size_t>(size));
+	file.seekg(0);
+	if (!file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size))) return {};
+	return bytes;
+}
+}
 
 bool ImageFileReader::read(const std::string& filepath)
 {
@@ -16,6 +34,12 @@ bool ImageFileReader::read(const std::string& filepath)
 
 	const auto str = filepath.c_str();
 	pixels = stbi_load(str, &width, &height, &bpp, 0);
+	if (pixels == nullptr) {
+		const auto bytes = readNarrowPath(filepath);
+		if (!bytes.empty()) {
+			pixels = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &bpp, 0);
+		}
+	}
 	if (pixels == nullptr) {
 		return false;
 	}
@@ -55,6 +79,12 @@ Imageuc ImageFileReader::toImage() const
 bool HDRImageFileReader::read(const std::string& path)
 {
 	float* d = stbi_loadf(path.c_str(), &width, &height, &bpp, 0);
+	if (d == nullptr) {
+		const auto bytes = readNarrowPath(path);
+		if (!bytes.empty()) {
+			d = stbi_loadf_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &bpp, 0);
+		}
+	}
 	if (d == nullptr) {
 		return false;
 	}
