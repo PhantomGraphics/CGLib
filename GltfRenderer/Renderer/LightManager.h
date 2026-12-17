@@ -50,6 +50,8 @@ public:
     void setDepthRange(float nearDistance, float farDistance) { depthNear_ = nearDistance; depthFar_ = farDistance; }
     // Studio viewport shading (extras.z): Lambert diffuse only with a flat ambient, output encoded with an extra pow(1/2.2).
     void setStudioShading(bool on) { studioShading_ = on; }
+    // extras.w: 1 while the glass pass runs, i.e. binding 9 holds the opaque scene colour; otherwise refractive materials shade as plain surfaces.
+    void setRefractionActive(bool on) { refractionActive_ = on; }
 
     LightBufferGpu buildGpuBuffer() const;
 
@@ -66,6 +68,7 @@ private:
     bool unlit_ = false;
     float depthNear_ = 0.f, depthFar_ = 0.f;
     bool studioShading_ = false;
+    bool refractionActive_ = false;
 };
 
 } // namespace Phantom::Gltf

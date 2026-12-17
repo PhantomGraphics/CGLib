@@ -105,6 +105,8 @@ struct MaterialUBO {
     alignas(16) glm::vec4 transmission = glm::vec4(1,1,1,0);
     glm::vec4 thicknessUv = glm::vec4(0,0,1,1);
     glm::vec4 thicknessInfo = glm::vec4(0); // rotation, has texture, UV set, unused
+    glm::vec4 glass = glm::vec4(1.5f, 0.f, 0.f, 0.f);   // ior, attenuation distance, refractive flag, unused
+    glm::vec4 attenuation = glm::vec4(1.f);              // rgb: colour left after one attenuation distance
 };
 
 }

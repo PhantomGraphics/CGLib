@@ -45,6 +45,8 @@ namespace Phantom::Gltf
         // Selects which of GltfSceneRenderer's 4 pipeline variants (cull x blend) a primitive
         // using this material draws through -- see onRender().
         bool            isBlend()                           const { return alphaMode_ == GltfAlphaMode::Blend; }
+        // Solid glass: skipped by the opaque pass and drawn by GltfSceneRenderer::renderRefractiveInstances().
+        bool            isRefractive()                      const { return refractive_; }
 
     private:
         static constexpr int MAX_FRAMES = 2;
@@ -58,6 +60,7 @@ namespace Phantom::Gltf
 
         std::vector<VkDescriptorSet> descriptorSets_;
         bool doubleSided_ = false;
+        bool refractive_ = false;
         GltfAlphaMode alphaMode_ = GltfAlphaMode::Opaque;
 
         VkImageView fallbackView_ = VK_NULL_HANDLE;

@@ -124,6 +124,9 @@ void GltfSceneRenderer::updateGlobalDescriptorSets(VkDevice device) {
                            hasRealShadow ? shadowView_    : fallbackView_,
                            hasRealShadow ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                                          : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        in.behind = { behindView_ != VK_NULL_HANDLE ? behindSampler_ : fallbackSampler_.get(),
+                      behindView_ != VK_NULL_HANDLE ? behindView_    : fallbackView_,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         in.volumeShadow = { hasVolumeShadow ? volumeShadowSampler_ : fallbackSampler_.get(),
                             hasVolumeShadow ? volumeShadowView_    : zeroArrayView_,
                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
@@ -581,6 +584,8 @@ void GltfSceneRenderer::buildDocumentResources()
     }
 
     hasBlendMaterials_ = false;
+    hasRefractiveMaterials_ = false;
+    for (const auto& mat : materials_) if (mat->isRefractive()) { hasRefractiveMaterials_ = true; break; }
     for (const auto& mat : materials_) {
         if (mat->isBlend()) { hasBlendMaterials_ = true; break; }
     }
@@ -615,6 +620,7 @@ void GltfSceneRenderer::clearDocumentResources()
     destroyCustomMaterials(device);
 
     descriptors_.destroyMaterialPool(device);
+    hasRefractiveMaterials_ = false;
     hasBlendMaterials_ = false;
     ready_ = false;
 }
@@ -1081,10 +1087,34 @@ void GltfSceneRenderer::renderInstances(VkCommandBuffer cmd, uint32_t frameIndex
 
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             mainPipelines_.layout(), 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
+    const DrawFilter filter = refractionPass_ ? DrawFilter::SkipRefractive : DrawFilter::All;
     for (const glm::mat4& model : modelMatrices)
-        renderPrimitivesWithModel(cmd, frameIndex, model);
+        renderPrimitivesWithModel(cmd, frameIndex, model, false, nullptr, filter);
 
     if (useSkybox_ && skybox_ && skybox_->isValid()) skybox_->render(cmd, frameIndex); // once, not per instance
+}
+
+void GltfSceneRenderer::setRefractionPass(bool active, VkImageView behindView, VkSampler behindSampler)
+{
+    active = active && hasRefractiveMaterials_ && behindView != VK_NULL_HANDLE && behindSampler != VK_NULL_HANDLE;
+    refractionPass_ = active;
+    lightManager_.setRefractionActive(active);
+    const VkImageView view = active ? behindView : VK_NULL_HANDLE;
+    const VkSampler sampler = active ? behindSampler : VK_NULL_HANDLE;
+    if (view == behindView_ && sampler == behindSampler_) return;
+    behindView_ = view;
+    behindSampler_ = sampler;
+    if (ctx_) updateGlobalDescriptorSets(ctx_->getDevice());
+}
+
+void GltfSceneRenderer::renderRefractiveInstances(VkCommandBuffer cmd, uint32_t frameIndex,
+                                                  const std::vector<glm::mat4>& modelMatrices)
+{
+    if (!ready_ || !visible_ || !refractionPass_ || modelMatrices.empty()) return;
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            mainPipelines_.layout(), 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
+    for (const glm::mat4& model : modelMatrices)
+        renderPrimitivesWithModel(cmd, frameIndex, model, false, nullptr, DrawFilter::OnlyRefractive);
 }
 
 void GltfSceneRenderer::renderSampledLight(VkCommandBuffer cmd, uint32_t frameIndex,
@@ -1099,7 +1129,7 @@ void GltfSceneRenderer::renderSampledLight(VkCommandBuffer cmd, uint32_t frameIn
 }
 
 void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& model,
-                                                bool sampledLight, GltfMainPipelines* separated) {
+                                                bool sampledLight, GltfMainPipelines* separated, DrawFilter filter) {
     auto& pipelines=separated?*separated:(sampledLight?sampledLightPipelines_:mainPipelines_);
     // Recorded into the command buffer verbatim (unlike GlobalUBO::model, a single host-visible
     // value every draw recorded against this frame's descriptor set reads at *execution* time --
@@ -1169,6 +1199,7 @@ void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t 
     for (auto& entryPtr : primitives_) {
         PrimitiveEntry* entry = entryPtr.get();
         if (nodeFilter_ >= 0 && entry->nodeIndex != nodeFilter_) continue;
+        if (filter != DrawFilter::All && (materials_[materialIndexFor(entry)]->isRefractive() != (filter == DrawFilter::OnlyRefractive))) continue;
         int matIdx = materialIndexFor(entry);
         GltfGpuMaterial* mat = materials_[matIdx].get();
         if (hasBlendMaterials_ && mat->isBlend()) {
@@ -1295,13 +1326,13 @@ bool GltfSceneRenderer::prepareAuxiliaryView(uint32_t slot,const glm::mat4& view
 void GltfSceneRenderer::refreshAuxiliaryViews() {
     if(!ctx_)return;
     for(auto& entry:auxiliaryViews_)if(entry) {
-        VkCopyDescriptorSet copies[8]{};
-        for(uint32_t binding=1;binding<=8;++binding) {
+        VkCopyDescriptorSet copies[9]{};
+        for(uint32_t binding=1;binding<=9;++binding) {
             auto& copy=copies[binding-1];copy.sType=VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET;
             copy.srcSet=*descriptors_.globalSet(0);copy.srcBinding=binding;
             copy.dstSet=entry->set;copy.dstBinding=binding;copy.descriptorCount=1;
         }
-        vkUpdateDescriptorSets(ctx_->getDevice(),0,nullptr,8,copies);
+        vkUpdateDescriptorSets(ctx_->getDevice(),0,nullptr,9,copies);
     }
 }
 void GltfSceneRenderer::renderAuxiliaryInstances(VkCommandBuffer cmd,uint32_t slot,const std::vector<glm::mat4>& matrices) {
@@ -1310,7 +1341,7 @@ void GltfSceneRenderer::renderAuxiliaryInstances(VkCommandBuffer cmd,uint32_t sl
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,mainPipelines_.layout(),0,1,&set,0,nullptr);
     const auto previousEye=extEye_;const bool previousOverride=useExternalCamera_;
     extEye_=auxiliaryViews_[slot]->eye;useExternalCamera_=true;
-    for(const auto& model:matrices)renderPrimitivesWithModel(cmd,0,model);
+    for(const auto& model:matrices)renderPrimitivesWithModel(cmd,0,model,false,nullptr,DrawFilter::SkipRefractive);   // glass needs the glass pass, which has no mirror/water equivalent
     extEye_=previousEye;useExternalCamera_=previousOverride;
 }
 }

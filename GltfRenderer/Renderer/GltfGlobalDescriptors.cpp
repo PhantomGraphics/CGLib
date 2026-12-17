@@ -44,6 +44,7 @@ std::vector<VkDescriptorSetLayoutBinding> GltfGlobalDescriptors::globalBindings(
         binding(6, kUbo,     kFrag), // LightManager::LightBufferGpu
         binding(7, kSampler, kFrag), // volume shadow
         binding(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kVert | kFrag), // optional per-sample scalar field
+        binding(9, kSampler, kFrag), // opaque scene colour behind refractive (glass) primitives
     };
 }
 
@@ -72,10 +73,10 @@ bool GltfGlobalDescriptors::create(VkDevice device, uint32_t frameCount)
     }
 
     // frameCount sets: 3 UBOs (GlobalUBO + BoneUBO + LightBufferGpu) + 5 combined image samplers
-    // (irradiance/prefiltered/brdfLUT/shadowMap/volumeShadow) each.
+    // (irradiance/prefiltered/brdfLUT/shadowMap/volumeShadow/behind) each.
     const std::vector<VkDescriptorPoolSize> sizes = {
         {kUbo,     frameCount * 3},
-        {kSampler, frameCount * 5},
+        {kSampler, frameCount * 6},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, frameCount},
     };
     if (!globalPool_.create(device, sizes, frameCount)) {
@@ -127,8 +128,8 @@ void GltfGlobalDescriptors::updateFrame(VkDevice device, uint32_t frame, const F
         {in.lightUbo.buffer,  0, in.lightUbo.range},
     };
     auto img = [](const ImageBinding& b) { return VkDescriptorImageInfo{b.sampler, b.view, b.layout}; };
-    const VkDescriptorImageInfo imgInfo[5] = {
-        img(in.irradiance), img(in.prefiltered), img(in.brdfLut), img(in.shadow), img(in.volumeShadow),
+    const VkDescriptorImageInfo imgInfo[6] = {
+        img(in.irradiance), img(in.prefiltered), img(in.brdfLut), img(in.shadow), img(in.volumeShadow), img(in.behind),
     };
 
     std::vector<VkWriteDescriptorSet> writes;
@@ -151,6 +152,7 @@ void GltfGlobalDescriptors::updateFrame(VkDevice device, uint32_t frame, const F
     if (in.volumeShadow.view != VK_NULL_HANDLE) addImage(7, imgInfo[4]);
     addBuffer(5, bufInfo[1]);
     addBuffer(6, bufInfo[2]);
+    addImage(9, imgInfo[5]);
 
     vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 }

@@ -16,6 +16,7 @@ namespace Phantom::Gltf {
     //    0 GlobalUBO (vert+frag)   1 irradiance cube   2 prefiltered cube   3 BRDF LUT
     //    4 shadow map              5 BoneUBO (vert)    6 LightBufferGpu     7 volume shadow array
     //    8 optional scalar-field SSBO (vert+frag)
+    //    9 colour of the opaque scene behind glass (see GltfSceneRenderer::setRefractionPass)
     //  set=1 (per material, document-dependent pool):
     //    0 MaterialUBO             1-5 five textures
     //
@@ -36,6 +37,7 @@ namespace Phantom::Gltf {
             BufferBinding globalUbo, boneUbo, lightUbo;
             ImageBinding  irradiance, prefiltered, brdfLut, shadow;
             ImageBinding  volumeShadow; // view == VK_NULL_HANDLE leaves binding 7 unwritten
+            ImageBinding  behind;       // binding 9: opaque scene colour for the glass pass (the fallback outside it)
         };
 
         static std::vector<VkDescriptorSetLayoutBinding> globalBindings();

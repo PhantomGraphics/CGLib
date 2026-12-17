@@ -132,6 +132,11 @@ namespace Phantom::Gltf
         bool                    doubleSided = false;
         GltfTextureInfo         thicknessTexture; // linear R, white reduces thin transmission
         glm::vec4               transmission = glm::vec4(1,1,1,0); // thin diffuse transmission: linear RGB tint, strength
+        // Solid glass (viewport): refractive=true draws the primitive after the opaque scene through GltfSceneRenderer's glass pass.
+        // glass = (ior, attenuation distance, 1 when refractive, unused); attenuation.rgb = colour left after one attenuation distance.
+        glm::vec4               glass = glm::vec4(1.5f, 0.f, 0.f, 0.f);
+        glm::vec4               attenuation = glm::vec4(1.f);
+        bool refractive() const { return glass.z > 0.5f; }
     };
 
     // A morph target displaces POSITION (and optionally NORMAL) by a per-vertex offset, blended by

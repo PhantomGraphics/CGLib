@@ -131,6 +131,13 @@ namespace Phantom::Gltf
         // -- it is a background, not per-instance geometry.
         void renderInstances(VkCommandBuffer cmd, uint32_t frameIndex, const std::vector<glm::mat4>& modelMatrices);
 
+        // Solid glass (GltfMaterial::refractive). While `active`, renderInstances() leaves the glass out and the caller draws it with
+        // renderRefractiveInstances() inside a second pass over the same attachments, after copying the opaque colour into
+        // `behindView` (shader-read layout). Without a pass the glass draws as an ordinary opaque surface. Call before onUpdate().
+        void setRefractionPass(bool active, VkImageView behindView, VkSampler behindSampler);
+        bool hasRefractive() const { return hasRefractiveMaterials_; }
+        void renderRefractiveInstances(VkCommandBuffer cmd, uint32_t frameIndex, const std::vector<glm::mat4>& modelMatrices);
+
         // --- Document / extent setup (call before onInit) ---
         void setDocument(const GltfDocument& doc) { doc_ = &doc; objAnim_.reset(&doc); }
         void setExtent(VkExtent2D ext) { extent_ = ext; }
@@ -526,6 +533,10 @@ namespace Phantom::Gltf
         // skip the blend-sorting pass entirely (the common case) instead of allocating/sorting an
         // always-empty list. Set in buildDocumentResources(), cleared in clearDocumentResources().
         bool hasBlendMaterials_ = false;
+        bool hasRefractiveMaterials_ = false;
+        bool refractionPass_ = false;
+        VkImageView behindView_ = VK_NULL_HANDLE;
+        VkSampler   behindSampler_ = VK_NULL_HANDLE;
         // Eye position onRender() sorts alpha-BLEND primitives back-to-front against: mirrors the
         // same useExternalCamera_ branch onUpdate() uses to fill GlobalUBO::camPos.
         glm::vec3 currentEyePosition() const { return useExternalCamera_ ? extEye_ : cameraPosition(); }
@@ -644,12 +655,16 @@ namespace Phantom::Gltf
             const Phantom::VKG::VulkanCommandPool& pool);
 
 
+        // Which primitives renderPrimitivesWithModel() draws: All, everything but solid glass (the opaque pass while a glass pass follows), or only the glass.
+        enum class DrawFilter { All, SkipRefractive, OnlyRefractive };
+
         // Shared body of onRender()/renderInstances(): binds set=0 once (caller's job -- both
         // public entry points do it before their first call here), pushes `model` as the vertex
         // push constant, then draws every primitive through it exactly like onRender() always
         // has. Does NOT touch the skybox -- callers draw it themselves, once, after their own loop.
         void renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& model,
-                                       bool sampledLight = false, GltfMainPipelines* separated = nullptr);
+                                       bool sampledLight = false, GltfMainPipelines* separated = nullptr,
+                                       DrawFilter filter = DrawFilter::All);
         std::array<GltfMainPipelines,4> subsurfacePipelines_;
 
         // Shared body of renderShadowCasters()/renderShadowCasterInstances(): pushes {lightVP,
