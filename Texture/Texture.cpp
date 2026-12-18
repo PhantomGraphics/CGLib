@@ -33,7 +33,8 @@ const std::vector<NodeInfo>& catalog() {
         {NodeType::Blend,"blend",3},{NodeType::BaseColor,"base_color",1},{NodeType::Paint,"paint",0},{NodeType::Perlin,"perlin",0},
         {NodeType::Mandelbrot,"mandelbrot",0},{NodeType::Julia,"julia",0},
         {NodeType::HeightOutput,"height_output",1},{NodeType::OcclusionOutput,"occlusion_output",1},
-        {NodeType::RoughnessOutput,"roughness_output",1},{NodeType::MetallicOutput,"metallic_output",1}};
+        {NodeType::RoughnessOutput,"roughness_output",1},{NodeType::MetallicOutput,"metallic_output",1},
+        {NodeType::Stripe,"stripe",0}};
     return items;
 }
 static const NodeInfo* info(NodeType type) {
@@ -54,7 +55,7 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 4 || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
+    if (r.formatVersion < 1 || r.formatVersion > 5 || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
     if (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)
         return fail(d,"Resolution must be 512, 1024, 2048 or 4096");
     if (r.nodes.empty() || r.nodes.size() > 256) return fail(d,"Graph must contain 1..256 nodes");
@@ -68,6 +69,8 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
             if (!std::isfinite(v) || v < 0 || v > 1) return fail(d,"Colors must be finite linear RGBA in [0,1]");
         if (node.type == NodeType::Paint && r.formatVersion < 2) return fail(d,"Paint requires recipe version 2");
         if (scalarOutput(node.type) && r.formatVersion < 4) return fail(d,"Scalar output nodes require recipe version 4");
+        if (node.type == NodeType::Stripe && r.formatVersion < 5) return fail(d,"Stripe requires recipe version 5");
+        if (!std::isfinite(node.angle) || std::abs(node.angle) > 3600) return fail(d,"Invalid stripe angle");
         if (node.type != NodeType::Paint && !node.strokes.empty()) return fail(d,"Strokes require a paint node");
         if (procedural(node.type) && r.formatVersion<3) return fail(d,"Procedural nodes require recipe version 3");
         if (node.type==NodeType::Perlin) {
@@ -231,6 +234,12 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                 case NodeType::Solid: break;
                 case NodeType::Gradient: c=mix(node.first,node.second,u); break;
                 case NodeType::Checker: c=((uint64_t(x)*node.scale/r.resolution+uint64_t(y)*node.scale/r.resolution)&1) ? node.second:node.first; break;
+                case NodeType::Stripe: {
+                    // `scale` bands across the image width at angle 0; rotated stripes tile seamlessly only for multiples of 90 degrees.
+                    const float radians=node.angle*3.14159265358979f/180.0f, v=(float(y)+0.5f)/r.resolution;
+                    const float p=(u*std::cos(radians)+v*std::sin(radians))*float(node.scale);
+                    c=(int64_t(std::floor(p))&1) ? node.second:node.first; break;
+                }
                 case NodeType::Noise: {
                     auto a=uint32_t(uint64_t(x)*node.scale/r.resolution), b=uint32_t(uint64_t(y)*node.scale/r.resolution);
                     c=mix(node.first,node.second,float(hash(node.seed ^ hash(a) ^ hash(b+0x9e3779b9u))>>8)/16777215.0f); break;
@@ -312,7 +321,7 @@ static bool appendOnly(const Recipe& a,const Recipe& b) {
     }
     for (size_t i=0;i<a.nodes.size();++i) {
         const auto& x=a.nodes[i]; const auto& y=b.nodes[i];
-        if (x.id!=y.id || x.type!=y.type || x.first!=y.first || x.second!=y.second || x.seed!=y.seed || x.scale!=y.scale || x.noise!=y.noise || x.escape!=y.escape || x.strokes.size()>y.strokes.size()) return false;
+        if (x.id!=y.id || x.type!=y.type || x.first!=y.first || x.second!=y.second || x.seed!=y.seed || x.scale!=y.scale || x.angle!=y.angle || x.noise!=y.noise || x.escape!=y.escape || x.strokes.size()>y.strokes.size()) return false;
         for (size_t k=0;k<x.strokes.size();++k) if (!sameStroke(x.strokes[k],y.strokes[k])) return false;
     }
     return true;
@@ -398,6 +407,7 @@ bool serialize(const Recipe& r, std::string& result, std::string& d) {
     for (const auto& n:nodes) {
         Json v={{"id",n.id},{"type",info(n.type)->name},{"first",n.first},{"second",n.second},
             {"seed",n.seed},{"scale",n.scale},{"position",{n.x,n.y}}};
+        if (n.type==NodeType::Stripe) v["angle"]=n.angle;
         if (n.type==NodeType::Perlin) {
             const auto& s=n.noise;
             v["noise"]={{"mode",s.mode},{"octaves",s.octaves},{"lacunarity",s.lacunarity},{"gain",s.gain},
@@ -439,6 +449,7 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
             if (v.at("seed").get<uint64_t>()>UINT32_MAX) return fail(d,"Invalid seed");
             n.seed=integer(v.at("seed")); n.scale=integer(v.at("scale"));
             n.x=v.at("position").at(0).get<float>(); n.y=v.at("position").at(1).get<float>();
+            if (n.type==NodeType::Stripe) n.angle=v.value("angle",0.0f);
             if (n.type==NodeType::Perlin) {
                 const auto& s=v.at("noise");
                 n.noise={integer(s.at("mode")),integer(s.at("octaves")),s.at("lacunarity").get<float>(),s.at("gain").get<float>(),

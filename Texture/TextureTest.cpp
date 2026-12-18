@@ -1,6 +1,7 @@
 #include "Texture.h"
 #include <gtest/gtest.h>
 #include <fstream>
+#include <limits>
 #include <algorithm>
 #include <iterator>
 #include <chrono>
@@ -99,6 +100,22 @@ TEST(TextureProcedural, LegacyPixelsAndSerializationRemainUnchanged) {
     ASSERT_TRUE(evaluate(legacy,newImage,d)); EXPECT_EQ(oldImage.pixels,newImage.pixels);
     legacy.formatVersion=legacy.evaluatorVersion=1;
     ASSERT_TRUE(serialize(legacy,b,d)); EXPECT_EQ(a,b);
+}
+TEST(TextureStripe, BandsFollowTheAngleAndRequireVersionFive) {
+    auto r=example(); std::string d; Image image;
+    auto& n=r.nodes[0]; n.type=NodeType::Stripe; n.first={0,0,0,1}; n.second={1,1,1,1}; n.scale=8; n.angle=0;
+    EXPECT_FALSE(validate(r,d)); EXPECT_NE(d.find("version 5"),std::string::npos);
+    r.formatVersion=r.evaluatorVersion=5; ASSERT_TRUE(evaluate(r,image,d))<<d;
+    const unsigned size=r.resolution;
+    EXPECT_EQ(image.pixels[0],n.first); EXPECT_EQ(image.pixels[size/8],n.second);   // bands vary along U
+    EXPECT_EQ(image.pixels[100*size],n.first);                                          // and are constant along V
+    n.angle=90; ASSERT_TRUE(evaluate(r,image,d))<<d;
+    EXPECT_EQ(image.pixels[0],n.first); EXPECT_EQ(image.pixels[size/8*size],n.second);   // bands vary along V
+    EXPECT_EQ(image.pixels[100],n.first);
+    n.angle=30; std::string a,b; ASSERT_TRUE(serialize(r,a,d))<<d;
+    Recipe loaded; ASSERT_TRUE(deserialize(a,loaded,d))<<d; ASSERT_TRUE(serialize(loaded,b,d)); EXPECT_EQ(a,b);
+    EXPECT_EQ(std::find_if(loaded.nodes.begin(),loaded.nodes.end(),[](const Node& x){return x.type==NodeType::Stripe;})->angle,30.0f);
+    n.angle=std::numeric_limits<float>::infinity(); EXPECT_FALSE(validate(r,d));
 }
 TEST(TextureRecipe, StableRoundTrip) {
     auto r=example(); std::string a,b,d; ASSERT_TRUE(serialize(r,a,d))<<d;

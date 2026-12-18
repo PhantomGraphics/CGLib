@@ -10,7 +10,7 @@
 namespace Phantom::Texture {
 using Color = std::array<float, 4>; // Straight alpha, linear RGB.
 enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia,
-    HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput };
+    HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe };
 struct NoiseSettings {
     unsigned mode = 0, octaves = 5;
     float lacunarity = 2, gain = 0.5f, ridgeOffset = 1, ridgeFeedback = 2;
@@ -36,6 +36,7 @@ struct Node {
     Color first{0, 0, 0, 1}, second{1, 1, 1, 1};
     uint32_t seed = 0;
     unsigned scale = 8;
+    float angle = 0; // Stripe only: degrees; 0 = stripes vary along U (vertical bands).
     NoiseSettings noise;
     EscapeSettings escape;
     float x = 0, y = 0; // Editor placement, not evaluation coordinates.
