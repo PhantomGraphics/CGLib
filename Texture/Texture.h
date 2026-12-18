@@ -26,6 +26,8 @@ struct Stroke {
     Color color{1, 0, 0, 1};
     float radius = 0.025f, strength = 1, hardness = 0.8f;
     bool erase = false;
+    float radiusV = 0;               // Vertical radius as a fraction of the height; 0 = same as radius (a circle). Needs recipe version 5.
+    bool wrapU = false, wrapV = false; // Dabs crossing an image edge continue on the opposite side. Needs recipe version 5.
     std::vector<std::array<float, 2>> samples; // UV; outside [-1,2] is rejected.
 };
 struct NodeInfo { NodeType type; const char* name; unsigned inputs; };

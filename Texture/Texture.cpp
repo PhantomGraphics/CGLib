@@ -94,6 +94,8 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
             if (!std::isfinite(s.radius) || s.radius < 0.00025f || s.radius > 1 ||
                 !std::isfinite(s.strength) || s.strength < 0 || s.strength > 1 ||
                 !std::isfinite(s.hardness) || s.hardness < 0 || s.hardness > 1 || s.samples.empty()) return fail(d,"Invalid brush parameters");
+            if (!std::isfinite(s.radiusV) || (s.radiusV != 0 && (s.radiusV < 0.00025f || s.radiusV > 1))) return fail(d,"Invalid brush parameters");
+            if ((s.radiusV != 0 || s.wrapU || s.wrapV) && r.formatVersion < 5) return fail(d,"Elliptical or wrapping brushes require recipe version 5");
             for (float v : s.color) if (!std::isfinite(v) || v < 0 || v > 1) return fail(d,"Invalid brush color");
             sampleCount += s.samples.size();
             for (const auto& uv : s.samples) for (float v : uv)
@@ -159,15 +161,16 @@ static bool rasterPaint(const Node& node, unsigned size, Image& image, std::stri
       begin+=top; end+=top;
       for (size_t index=firstStroke;index<node.strokes.size();++index) {
         const auto& s=node.strokes[index];
-        auto dab = [&](float u, float v) {
+        const float radiusU=s.radius*size, radiusVPx=(s.radiusV>0 ? s.radiusV : s.radius)*size;
+        auto stamp = [&](float u, float v) {
             if (cancel && cancel->load()) return false;
-            float cx=u*size, cy=v*size, radius=s.radius*size;
-            int left=std::max(0,int(std::floor(cx-radius))), right=std::min(int(size)-1,int(std::ceil(cx+radius)));
-            int top=std::max(int(begin),int(std::floor(cy-radius))), bottom=std::min(int(end)-1,int(std::ceil(cy+radius)));
+            float cx=u*size, cy=v*size;
+            int left=std::max(0,int(std::floor(cx-radiusU))), right=std::min(int(size)-1,int(std::ceil(cx+radiusU)));
+            int top=std::max(int(begin),int(std::floor(cy-radiusVPx))), bottom=std::min(int(end)-1,int(std::ceil(cy+radiusVPx)));
             for (int y=top;y<=bottom;++y) {
                 if (cancel && cancel->load()) return false;
                 for (int x=left;x<=right;++x) {
-                    float dx=(x+0.5f-cx)/radius, dy=(y+0.5f-cy)/radius;
+                    float dx=(x+0.5f-cx)/radiusU, dy=(y+0.5f-cy)/radiusVPx;
                     float distance=std::sqrt(dx*dx+dy*dy);
                     if (distance >= 1) continue;
                     float coverage=distance <= s.hardness ? 1 : (1-distance)/(1-s.hardness);
@@ -179,7 +182,14 @@ static bool rasterPaint(const Node& node, unsigned size, Image& image, std::stri
             }
             return true;
         };
-        const float step=std::max(s.radius*0.25f,0.5f/size);
+        // A wrapping stroke also stamps the copies shifted by one image, so a dab crossing an edge continues on the other side.
+        auto dab = [&](float u, float v) {
+            for (int shiftV=s.wrapV ? -1 : 0; shiftV<=(s.wrapV ? 1 : 0); ++shiftV)
+                for (int shiftU=s.wrapU ? -1 : 0; shiftU<=(s.wrapU ? 1 : 0); ++shiftU)
+                    if (!stamp(u+float(shiftU),v+float(shiftV))) return false;
+            return true;
+        };
+        const float step=std::max(std::min(s.radius,s.radiusV>0 ? s.radiusV : s.radius)*0.25f,0.5f/size);
         if (!dab(s.samples.front()[0],s.samples.front()[1])) return;
         // Carry arc length across samples, so adding collinear mouse samples does
         // not increase opacity. The last point is stamped exactly once.
@@ -310,7 +320,7 @@ struct PreviewEvaluator::State { Recipe recipe; std::vector<Image> paint; ByteIm
 PreviewEvaluator::PreviewEvaluator()=default;
 PreviewEvaluator::~PreviewEvaluator()=default;
 static bool sameStroke(const Stroke& a,const Stroke& b) {
-    return a.color==b.color && a.radius==b.radius && a.strength==b.strength && a.hardness==b.hardness && a.erase==b.erase && a.samples==b.samples;
+    return a.color==b.color && a.radius==b.radius && a.strength==b.strength && a.hardness==b.hardness && a.erase==b.erase && a.radiusV==b.radiusV && a.wrapU==b.wrapU && a.wrapV==b.wrapV && a.samples==b.samples;
 }
 static bool appendOnly(const Recipe& a,const Recipe& b) {
     if (a.formatVersion!=b.formatVersion || a.evaluatorVersion!=b.evaluatorVersion || a.resolution!=b.resolution || a.output!=b.output ||
@@ -330,10 +340,13 @@ static Region strokeBounds(const Node& node,size_t first,unsigned size) {
     float left=1,top=1,right=0,bottom=0;
     for (size_t i=first;i<node.strokes.size();++i) {
         const auto& s=node.strokes[i];
+        const float radiusV=s.radiusV>0 ? s.radiusV : s.radius;
         for (const auto& uv:s.samples) {
             left=std::min(left,uv[0]-s.radius); right=std::max(right,uv[0]+s.radius);
-            top=std::min(top,uv[1]-s.radius); bottom=std::max(bottom,uv[1]+s.radius);
+            top=std::min(top,uv[1]-radiusV); bottom=std::max(bottom,uv[1]+radiusV);
         }
+        if (s.wrapU) { left=0; right=1; }   // the wrapped copies may land anywhere along the axis
+        if (s.wrapV) { top=0; bottom=1; }
     }
     auto lower=[&](float v){return unsigned(std::clamp(std::floor(v*size),0.0f,float(size)));};
     auto upper=[&](float v){return unsigned(std::clamp(std::ceil(v*size)+1,0.0f,float(size)));};
@@ -422,6 +435,13 @@ bool serialize(const Recipe& r, std::string& result, std::string& d) {
             v["strokes"]=Json::array();
             for (const auto& s:n.strokes) v["strokes"].push_back({{"color",s.color},{"radius",s.radius},{"strength",s.strength},
                 {"hardness",s.hardness},{"erase",s.erase},{"samples",s.samples}});
+            // Written only when used, so recipes without them keep their exact bytes.
+            for (size_t k=0;k<n.strokes.size();++k) {
+                const auto& s=n.strokes[k]; auto& out=v["strokes"][k];
+                if (s.radiusV!=0) out["radius_v"]=s.radiusV;
+                if (s.wrapU) out["wrap_u"]=true;
+                if (s.wrapV) out["wrap_v"]=true;
+            }
         }
         j["nodes"].push_back(std::move(v));
     }
@@ -465,7 +485,9 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
                 for (const auto& item:v.at("strokes")) {
                     Stroke s; s.color=item.at("color").get<Color>(); s.radius=item.at("radius").get<float>();
                     s.strength=item.at("strength").get<float>(); s.hardness=item.at("hardness").get<float>(); s.erase=item.at("erase").get<bool>();
-                    s.samples=item.at("samples").get<std::vector<std::array<float,2>>>(); n.strokes.push_back(std::move(s));
+                    s.samples=item.at("samples").get<std::vector<std::array<float,2>>>();
+                    s.radiusV=item.value("radius_v",0.0f); s.wrapU=item.value("wrap_u",false); s.wrapV=item.value("wrap_v",false);
+                    n.strokes.push_back(std::move(s));
                 }
             }
             r.nodes.push_back(std::move(n));

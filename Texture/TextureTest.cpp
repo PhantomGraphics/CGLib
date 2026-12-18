@@ -195,6 +195,34 @@ TEST(TexturePaint, InterpolationEraseAndClip) {
     ASSERT_TRUE(evaluate(r,image,d)); EXPECT_FLOAT_EQ(image.pixels[0][3],1);
     EXPECT_FLOAT_EQ(image.pixels[511*512][3],0);
 }
+TEST(TexturePaint, EllipticalAndWrappingBrushes) {
+    auto r=example(); r.formatVersion=r.evaluatorVersion=5; r.nodes[0].type=NodeType::Paint;
+    Stroke s; s.radius=0.05f; s.hardness=1; s.samples={{0.5f,0.5f}}; s.radiusV=0.02f;
+    r.nodes[0].strokes={s}; Image image; std::string d;
+    ASSERT_TRUE(evaluate(r,image,d))<<d;
+    EXPECT_FLOAT_EQ(image.pixels[256*512+256+20][3],1);    // 20 px sideways is inside the wide radius (25.6 px)
+    EXPECT_FLOAT_EQ(image.pixels[(256+20)*512+256][3],0);  // 20 px down is outside the short radius (10.2 px)
+    EXPECT_FLOAT_EQ(image.pixels[(256+8)*512+256][3],1);
+    Stroke edge; edge.radius=0.04f; edge.hardness=1; edge.samples={{0.99f,0.5f}};
+    r.nodes[0].strokes={edge}; ASSERT_TRUE(evaluate(r,image,d))<<d;
+    EXPECT_FLOAT_EQ(image.pixels[256*512+2][3],0);          // no wrap: the left edge stays empty
+    r.nodes[0].strokes[0].wrapU=true; ASSERT_TRUE(evaluate(r,image,d))<<d;
+    EXPECT_FLOAT_EQ(image.pixels[256*512+2][3],1);          // wrap: the dab continues on the left
+    EXPECT_FLOAT_EQ(image.pixels[2*512+2][3],0);
+    Stroke top; top.radius=0.04f; top.hardness=1; top.samples={{0.5f,0.01f}}; top.wrapV=true;
+    r.nodes[0].strokes={top}; ASSERT_TRUE(evaluate(r,image,d))<<d;
+    EXPECT_FLOAT_EQ(image.pixels[510*512+256][3],1);        // wrapped to the bottom
+    std::string text,again; Recipe loaded; ASSERT_TRUE(serialize(r,text,d))<<d; ASSERT_TRUE(deserialize(text,loaded,d))<<d;
+    ASSERT_TRUE(serialize(loaded,again,d)); EXPECT_EQ(text,again);
+    auto painted=std::find_if(loaded.nodes.begin(),loaded.nodes.end(),[](const Node& n){return n.type==NodeType::Paint;});
+    EXPECT_TRUE(painted->strokes[0].wrapV && !painted->strokes[0].wrapU);
+    // Plain strokes keep their bytes: the new keys appear only when used.
+    r.nodes[0].strokes={s}; r.nodes[0].strokes[0].radiusV=0; ASSERT_TRUE(serialize(r,text,d)); EXPECT_EQ(text.find("radius_v"),std::string::npos);
+    EXPECT_EQ(text.find("wrap_"),std::string::npos);
+    r.formatVersion=r.evaluatorVersion=2; r.nodes[0].strokes={edge}; r.nodes[0].strokes[0].wrapU=true; EXPECT_FALSE(validate(r,d));
+    EXPECT_NE(d.find("version 5"),std::string::npos);
+    r.formatVersion=r.evaluatorVersion=5; r.nodes[0].strokes[0].radiusV=2; EXPECT_FALSE(validate(r,d));
+}
 TEST(TexturePaint, RoundTripResolutionAndInvalidStrokes) {
     auto r=example(); r.formatVersion=r.evaluatorVersion=2; r.nodes[0].type=NodeType::Paint;
     Stroke s; s.radius=0.08f; s.hardness=0; s.strength=0.5f; s.samples={{0.5f,0.5f}};
