@@ -77,5 +77,6 @@ bool deserialize(const std::string& json, Recipe&, std::string& diagnostic);
 bool save(const std::filesystem::path&, const Recipe&, std::string& diagnostic);
 bool load(const std::filesystem::path&, Recipe&, std::string& diagnostic);
 bool writePng(const std::filesystem::path&, const Image&, std::string& diagnostic);
+bool writeHdr(const std::filesystem::path&, const Image&, std::string& diagnostic);
 Recipe example();
 }

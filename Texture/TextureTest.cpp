@@ -8,6 +8,7 @@
 #include <thread>
 #include "../Math/Noise/PerlinNoise.h"
 #include "../Graphics/Core/ImageCodec.h"
+#include "../Graphics/Core/ImageFileReader.h"
 using namespace Phantom::Texture;
 TEST(TextureOutput, ScalarTerminalsRequireVersionFourAndUseLinearRed) {
     for (auto type : {NodeType::HeightOutput, NodeType::OcclusionOutput, NodeType::RoughnessOutput, NodeType::MetallicOutput}) {
@@ -178,6 +179,29 @@ TEST(TextureEvaluator, GradientCheckerAndSrgbPng) {
     Recipe loaded; std::string json; ASSERT_TRUE(serialize(r,json,d));
     auto pos=json.find("\"resolution\": 512"); ASSERT_NE(pos,std::string::npos);
     json.replace(pos,17,"\"resolution\": 512.5"); EXPECT_FALSE(deserialize(json,loaded,d));
+}
+
+TEST(TextureEvaluator, HdrExportPreservesLinearRgb) {
+    auto recipe=example();
+    recipe.nodes[0].first={8,4,2,0.5f};
+    recipe.nodes[0].second={0.5f,0.25f,0.125f,0};
+    Image image;
+    std::string diagnostic;
+    ASSERT_TRUE(evaluate(recipe,image,diagnostic)) << diagnostic;
+    const auto path=std::filesystem::temp_directory_path()/"cglib-texture-rgbe.hdr";
+    ASSERT_TRUE(writeHdr(path,image,diagnostic)) << diagnostic;
+    Phantom::Graphics::HDRImageFileReader reader;
+    const bool decoded=reader.read(path.string());
+    std::filesystem::remove(path);
+    ASSERT_TRUE(decoded);
+    const auto hdr=reader.toImage();
+    ASSERT_EQ(hdr.getWidth(),image.width);
+    ASSERT_EQ(hdr.getHeight(),image.height);
+    const auto pixels=hdr.getValues();
+    EXPECT_EQ((Color{pixels[0],pixels[1],pixels[2],pixels[3]}),(Color{8,4,2,1}));
+    const auto lowerRow=size_t(64)*image.width*4;
+    EXPECT_EQ((Color{pixels[lowerRow],pixels[lowerRow+1],pixels[lowerRow+2],pixels[lowerRow+3]}),
+        (Color{0.5f,0.25f,0.125f,1}));
 }
 
 TEST(TexturePaint, InterpolationEraseAndClip) {

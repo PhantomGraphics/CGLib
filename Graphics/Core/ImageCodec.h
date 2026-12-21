@@ -21,5 +21,7 @@ bool canDecodeImage(const std::filesystem::path& path);
 
 // Accepts packed RGBA8 pixels. The caller supplies the desired RGB encoding.
 bool writePngRgba8(std::ostream& output, std::span<const uint8_t> pixels, int width, int height);
+// Accepts packed, nonnegative linear RGB pixels in the Radiance RGBE range.
+bool writeHdrRgb32f(std::ostream& output, std::span<const float> pixels, int width, int height);
 
 }

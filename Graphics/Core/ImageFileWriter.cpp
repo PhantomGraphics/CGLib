@@ -73,3 +73,13 @@ bool Phantom::Graphics::writePngRgba8(std::ostream& output, std::span<const uint
     };
     return stbi_write_png_to_func(write, &output, width, height, 4, pixels.data(), width * 4) != 0 && output.good();
 }
+
+bool Phantom::Graphics::writeHdrRgb32f(std::ostream& output, std::span<const float> pixels, int width, int height)
+{
+    if (!output || width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() / 4 ||
+        pixels.size() != static_cast<uint64_t>(width) * height * 3) return false;
+    const auto write = [](void* context, void* data, int size) {
+        static_cast<std::ostream*>(context)->write(static_cast<const char*>(data), size);
+    };
+    return stbi_write_hdr_to_func(write, &output, width, height, 3, pixels.data()) != 0 && output.good();
+}

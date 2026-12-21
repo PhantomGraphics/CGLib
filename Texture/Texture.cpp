@@ -20,6 +20,9 @@
 
 namespace Phantom::Texture {
 using Json = nlohmann::json;
+// RGBE stores the binary exponent plus 128 in one byte.
+static constexpr float rgbeLimit = 0x1p127f;
+static bool validHdrChannel(float value) { return value >= 0 && value < rgbeLimit; }
 static unsigned integer(const Json& v) {
     // Reject fractional, negative and overflowing integers before conversion.
     if ((!v.is_number_unsigned() && !v.is_number_integer()) ||
@@ -65,8 +68,12 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
         const auto& node = r.nodes[n]; const auto* i = info(node.type);
         if (!i || node.id.empty() || !g.ids.emplace(node.id,n).second) return fail(d,"Unknown type, empty or duplicate node ID");
         if (!node.scale || node.scale > 4096 || !std::isfinite(node.x) || !std::isfinite(node.y)) return fail(d,"Invalid node parameters");
-        for (auto c : {node.first,node.second}) for (float v : c)
-            if (!std::isfinite(v) || v < 0 || v > 1) return fail(d,"Colors must be finite linear RGBA in [0,1]");
+        for (const auto& color : {node.first,node.second}) {
+            for (size_t k=0;k<3;++k)
+                if (!validHdrChannel(color[k])) return fail(d,"Node RGB must be nonnegative linear values below 2^127");
+            if (!std::isfinite(color[3]) || color[3]<0 || color[3]>1)
+                return fail(d,"Node alpha must be in [0,1]");
+        }
         if (node.type == NodeType::Paint && r.formatVersion < 2) return fail(d,"Paint requires recipe version 2");
         if (scalarOutput(node.type) && r.formatVersion < 4) return fail(d,"Scalar output nodes require recipe version 4");
         if (node.type == NodeType::Stripe && r.formatVersion < 5) return fail(d,"Stripe requires recipe version 5");
@@ -277,7 +284,7 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                 }
                 case NodeType::Blend: {
                     auto base=values[in[0]], over=values[in[1]];
-                    float alpha=over[3]*values[in[2]][0], resultAlpha=alpha+base[3]*(1-alpha);
+                    float alpha=over[3]*std::clamp(values[in[2]][0],0.0f,1.0f), resultAlpha=alpha+base[3]*(1-alpha);
                     c={0,0,0,resultAlpha};
                     if (resultAlpha>0) for (size_t k=0;k<3;++k) c[k]=(over[k]*alpha+base[k]*base[3]*(1-alpha))/resultAlpha;
                     break;
@@ -525,6 +532,25 @@ bool writePng(const std::filesystem::path& path, const Image& image, std::string
     std::ofstream f(path,std::ios::binary); if (!f) return fail(d,"Cannot open PNG");
     const bool ok=Graphics::writePngRgba8(f, bytes, static_cast<int>(image.width), static_cast<int>(image.height));
     f.close(); if (!ok || !f) return fail(d,"Cannot write PNG"); d.clear(); return true;
+}
+bool writeHdr(const std::filesystem::path& path, const Image& image, std::string& d) {
+    if (!image.width || image.width>4096 || !image.height || image.height>4096 || image.pixels.size()!=size_t(image.width)*image.height)
+        return fail(d,"Invalid image");
+    std::vector<float> rgb;
+    rgb.reserve(image.pixels.size()*3);
+    for (const auto& color : image.pixels) {
+        for (size_t k=0;k<3;++k) {
+            if (!validHdrChannel(color[k])) return fail(d,"Image RGB is outside the HDR range");
+            rgb.push_back(color[k]);
+        }
+    }
+    std::ofstream output(path,std::ios::binary);
+    if (!output) return fail(d,"Cannot open HDR");
+    const bool ok=Graphics::writeHdrRgb32f(output,rgb,static_cast<int>(image.width),static_cast<int>(image.height));
+    output.close();
+    if (!ok || !output) return fail(d,"Cannot write HDR");
+    d.clear();
+    return true;
 }
 Recipe example() {
     Recipe r; r.resolution=512;
