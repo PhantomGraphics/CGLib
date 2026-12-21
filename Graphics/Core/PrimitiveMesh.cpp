@@ -252,6 +252,57 @@ MeshData buildCylinder(float radius, float height, int segments) {
 }
 
 // ---------------------------------------------------------------------------
+// Capsule
+// ---------------------------------------------------------------------------
+// A Y-axis capsule centred on the origin: a straight section of 2 * halfHeight with a hemisphere of `radius` at each end, so
+// 2 * (halfHeight + radius) tall in all. Rings run from the top pole down; each ring is the same (row, col) grid as the
+// cylinder side, so the (upper, upper+1, lower) / (upper+1, lower+1, lower) winding already matches the outward normal. A
+// pole ring has zero radius, and its collapsed triangle is left out. Matches Phantom.Rendering's MeshData.CreateCapsule.
+MeshData buildCapsule(float radius, float halfHeight, int segments, int hemisphereRings) {
+	MeshData md;
+	if (!(radius > 0.f) || !(halfHeight >= 0.f) || segments < 3 || hemisphereRings < 1) return md;
+	const float extent = halfHeight + radius;
+	const float halfPi = static_cast<float>(M_PI_D) * 0.5f;
+
+	struct Ring { float y, radial, vertical; };
+	std::vector<Ring> profile;
+	profile.push_back({ extent, 0.f, 1.f });
+	for (int r = 1; r < hemisphereRings; ++r) {
+		float angle = halfPi * r / hemisphereRings;
+		profile.push_back({ halfHeight + radius * std::cos(angle), std::sin(angle), std::cos(angle) });
+	}
+	profile.push_back({ halfHeight, 1.f, 0.f });
+	if (halfHeight > 0.f) profile.push_back({ -halfHeight, 1.f, 0.f });
+	for (int r = hemisphereRings - 1; r > 0; --r) {
+		float angle = halfPi * r / hemisphereRings;
+		profile.push_back({ -halfHeight - radius * std::cos(angle), std::sin(angle), -std::cos(angle) });
+	}
+	profile.push_back({ -extent, 0.f, -1.f });
+
+	const int w = segments + 1;
+	for (size_t ring = 0; ring < profile.size(); ++ring) {
+		const Ring& section = profile[ring];
+		for (int j = 0; j <= segments; ++j) {
+			float theta = 2.f * static_cast<float>(M_PI_D) * (j % segments) / segments;
+			float cx = std::cos(theta) * section.radial, cz = std::sin(theta) * section.radial;
+			md.vertices.push_back({ {radius * cx, section.y, radius * cz}, {cx, section.vertical, cz},
+			                         {static_cast<float>(j) / segments, 0.5f - 0.5f * (section.y / extent)} });
+		}
+		if (ring == 0) continue;
+		for (int j = 0; j < segments; ++j) {
+			uint32_t lower = static_cast<uint32_t>(ring * w + j), upper = lower - w;
+			if (profile[ring - 1].radial > 0.f) {
+				md.indices.push_back(upper); md.indices.push_back(upper + 1); md.indices.push_back(lower);
+			}
+			if (section.radial > 0.f) {
+				md.indices.push_back(upper + 1); md.indices.push_back(lower + 1); md.indices.push_back(lower);
+			}
+		}
+	}
+	return md;
+}
+
+// ---------------------------------------------------------------------------
 // Cone
 // ---------------------------------------------------------------------------
 MeshData buildCone(float radius, float height, int segments) {

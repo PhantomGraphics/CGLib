@@ -2,6 +2,7 @@
 
 #include "../Core/PrimitiveMesh.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
@@ -56,9 +57,10 @@ int pointingInward(const MeshData& mesh) {
 
 
 using Builder = std::function<MeshData()>;
-const std::array<std::pair<const char*, Builder>, 6> kShapes = {{
+const std::array<std::pair<const char*, Builder>, 7> kShapes = {{
     {"box", [] { return buildBox(); }}, {"sphere", [] { return buildSphere(); }}, {"plane", [] { return buildPlane(); }},
-    {"cylinder", [] { return buildCylinder(); }}, {"cone", [] { return buildCone(); }}, {"torus", [] { return buildTorus(); }}}};
+    {"cylinder", [] { return buildCylinder(); }}, {"cone", [] { return buildCone(); }}, {"torus", [] { return buildTorus(); }},
+    {"capsule", [] { return buildCapsule(); }}}};
 
 } // namespace
 
@@ -97,4 +99,25 @@ TEST(PrimitiveMesh, MirroredMeshKeepsFacingOutward) {
         const MeshData mirroredBox = mirror(buildBox(0.5f), axis);
         EXPECT_EQ(againstDeclaredNormals(mirroredBox), 0) << "axis " << axis;
     }
+}
+
+TEST(PrimitiveMesh, CapsuleIsATwoTallRoundedBarAlongY) {
+    const MeshData capsule = buildCapsule();
+    ASSERT_FALSE(capsule.indices.empty());
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    for (const auto& v : capsule.vertices)
+        for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], v.pos[k]); hi[k] = std::max(hi[k], v.pos[k]); }
+    EXPECT_NEAR(lo[1], -1.f, 1e-5f);   // radius 0.5 + half section 0.5
+    EXPECT_NEAR(hi[1], 1.f, 1e-5f);
+    EXPECT_NEAR(hi[0], 0.5f, 1e-5f);
+    EXPECT_NEAR(hi[2], 0.5f, 1e-5f);
+    // The poles are single points: the collapsed triangle at each is left out, so no triangle is degenerate.
+    EXPECT_EQ(validate(capsule).degenerateTriangles, 0);
+    // A different radius and section scale it, and a bad argument yields an empty mesh rather than a broken one.
+    const MeshData wide = buildCapsule(1.f, 2.f);
+    float top = -1e9f;
+    for (const auto& v : wide.vertices) top = std::max(top, v.pos[1]);
+    EXPECT_NEAR(top, 3.f, 1e-5f);
+    EXPECT_TRUE(buildCapsule(0.f).indices.empty());
+    EXPECT_TRUE(buildCapsule(0.5f, 0.5f, 2).indices.empty());
 }

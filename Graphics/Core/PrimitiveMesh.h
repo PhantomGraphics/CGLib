@@ -11,6 +11,7 @@ namespace Phantom::Graphics {
 	MeshData buildPlane(float halfExtent = 1.0f, int divs = 1);                      // XZ plane, facing +Y
 	MeshData buildCylinder(float radius = 0.5f, float height = 1.0f, int segments = 32);
 	MeshData buildCone(float radius = 0.5f, float height = 1.0f, int segments = 32);
+	MeshData buildCapsule(float radius = 0.5f, float halfHeight = 0.5f, int segments = 32, int hemisphereRings = 8);   // along Y, 2 * (halfHeight + radius) tall
 	MeshData buildTorus(float majorRadius = 0.5f, float minorRadius = 0.15f, int majorSegments = 32, int minorSegments = 16);
 
 	// Mirrors a mesh across the given axis (0=X, 1=Y, 2=Z), flipping triangle winding so the mirrored mesh isn't back-face culled.
