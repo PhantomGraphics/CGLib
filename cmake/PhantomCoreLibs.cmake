@@ -206,6 +206,7 @@ function(phantom_add_meshedit_core)
         ${CGLIB_ROOT}/MeshEdit/Core/PlanarMeshCleanup.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/PlanarTriangulation.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshEditOperations.cpp
+        ${CGLIB_ROOT}/MeshEdit/Core/MeshSculpt.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshEditPicking.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshEditState.cpp
     )

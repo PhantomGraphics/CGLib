@@ -158,6 +158,16 @@ bool falloffFromName(const std::string& name, Falloff& out) {
 	return false;
 }
 
+double falloffWeight(Falloff falloff, double t) {
+	switch (falloff) {
+		case Falloff::Smooth: return 1.0 - (3.0 * t * t - 2.0 * t * t * t);
+		case Falloff::Linear: return 1.0 - t;
+		case Falloff::Sharp: return (1.0 - t) * (1.0 - t);
+		case Falloff::Constant: return 1.0;
+	}
+	return 1.0;
+}
+
 bool translateVerticesProportional(const EditableMesh& in, const std::vector<uint32_t>& vertices, const std::array<float, 3>& delta,
                                    float radius, Falloff falloff, EditableMesh& out, std::string* error, size_t* affected) {
 	if (vertices.empty()) { fail(error, "no vertices selected"); return false; }
@@ -182,12 +192,7 @@ bool translateVerticesProportional(const EditableMesh& in, const std::vector<uin
 			}
 			const double t = std::sqrt(best) / radius;
 			if (t >= 1.0) continue;
-			switch (falloff) {
-			case Falloff::Smooth:   w = 1.0 - (3.0 * t * t - 2.0 * t * t * t); break;
-			case Falloff::Linear:   w = 1.0 - t; break;
-			case Falloff::Sharp:    w = (1.0 - t) * (1.0 - t); break;
-			case Falloff::Constant: w = 1.0; break;
-			}
+			w = falloffWeight(falloff, t);
 			if (w <= 0.0) continue;
 			++moved;
 		}

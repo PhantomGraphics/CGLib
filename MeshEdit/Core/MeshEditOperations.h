@@ -32,6 +32,7 @@ namespace Phantom::MeshEdit {
 	// Proportional editing: moves the vertices by `delta` and every other vertex within `radius` (straight-line distance to the
 	// nearest moved vertex) by `delta` times a falloff weight that is 1 at the selection and 0 at the radius.
 	enum class Falloff { Smooth, Linear, Sharp, Constant };
+	double falloffWeight(Falloff falloff, double normalizedDistance);
 	bool falloffFromName(const std::string& name, Falloff& out);   // smooth|linear|sharp|constant (case-insensitive)
 	// *affected (optional) receives how many vertices outside the selection moved.
 	bool translateVerticesProportional(const EditableMesh& in, const std::vector<uint32_t>& vertices, const std::array<float, 3>& delta,

@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
+#include <functional>
 #include <vector>
 
 namespace Phantom::MeshEdit::detail {
@@ -34,13 +36,29 @@ struct TriBvh {
 	const std::vector<WorldTriangle>* tris = nullptr;
 	std::vector<int> order;
 	std::vector<Node> nodes;
+	std::vector<int> parents, leaves;
+	std::vector<bool> dirty;
 
-	void build(const std::vector<WorldTriangle>& t) {
+	void build(const std::vector<WorldTriangle>& t, bool refittable = false) {
 		tris = &t;
 		order.resize(t.size());
 		for (size_t i = 0; i < t.size(); ++i) order[i] = static_cast<int>(i);
 		nodes.clear();
 		if (!t.empty()) { nodes.reserve(t.size() / 2 + 1); buildNode(0, static_cast<int>(t.size())); }
+		parents.clear(); leaves.clear(); dirty.clear();
+		if (!refittable) return;
+		parents.resize(nodes.size(), -1);
+		leaves.resize(t.size());
+		dirty.resize(nodes.size());
+		for (int i = 0; i < static_cast<int>(nodes.size()); ++i) {
+			const auto& node = nodes[i];
+			if (node.left >= 0) {
+				parents[node.left] = parents[node.right] = i;
+			} else {
+				for (int j = node.first; j < node.first + node.count; ++j)
+					leaves[order[j]] = i;
+			}
+		}
 	}
 	int buildNode(int first, int count) {
 		const int index = static_cast<int>(nodes.size());
@@ -67,6 +85,35 @@ struct TriBvh {
 		nodes[index].left = l; nodes[index].right = r;
 		return index;
 	}
+	// Triangle indices and order are unchanged; only the specified triangles moved.
+	void refit(std::span<const uint32_t> changed) {
+		if (leaves.empty()) return;
+		std::vector<int> pending;
+		for (const uint32_t triangle : changed) {
+			for (int i = leaves[triangle]; i >= 0 && !dirty[i]; i = parents[i]) {
+				dirty[i] = true;
+				pending.push_back(i);
+			}
+		}
+		// Build allocated parents before their children.
+		std::sort(pending.begin(), pending.end(), std::greater<int>());
+		for (int i : pending) {
+			auto& node = nodes[i];
+			dirty[i] = false;
+			if (node.left >= 0) {
+				node.lo = glm::min(nodes[node.left].lo, nodes[node.right].lo);
+				node.hi = glm::max(nodes[node.left].hi, nodes[node.right].hi);
+			} else {
+				node.lo = glm::vec3(std::numeric_limits<float>::max());
+				node.hi = -node.lo;
+				for (int j = node.first; j < node.first + node.count; ++j) {
+					const auto& t = (*tris)[order[j]];
+					node.lo = glm::min(node.lo, glm::min(t.a, glm::min(t.b, t.c)));
+					node.hi = glm::max(node.hi, glm::max(t.a, glm::max(t.b, t.c)));
+				}
+			}
+		}
+	}
 	static bool boxHit(const Node& n, const glm::vec3& o, const glm::vec3& invDir, float tmax) {
 		float t0 = 0.f, t1 = tmax;
 		for (int k = 0; k < 3; ++k) {
@@ -79,7 +126,8 @@ struct TriBvh {
 		return true;
 	}
 	// Nearest hit with t in (tmin, tmax); returns the face id or false.
-	bool closest(const glm::vec3& o, const glm::vec3& d, float tmin, float tmax, float& bestT, uint32_t& face, bool anyHit) const {
+	bool closest(const glm::vec3& o, const glm::vec3& d, float tmin, float tmax, float& bestT, uint32_t& face, bool anyHit,
+	             uint32_t* triangle = nullptr) const {
 		if (nodes.empty()) return false;
 		const glm::vec3 inv(1.f / (std::fabs(d.x) < 1e-20f ? 1e-20f : d.x), 1.f / (std::fabs(d.y) < 1e-20f ? 1e-20f : d.y), 1.f / (std::fabs(d.z) < 1e-20f ? 1e-20f : d.z));
 		bestT = tmax;
@@ -92,7 +140,13 @@ struct TriBvh {
 				for (int i = n.first; i < n.first + n.count; ++i) {
 					const WorldTriangle& t = (*tris)[order[i]];
 					const float h = rayTriangle(o, d, t);
-					if (h > tmin && h < bestT) { bestT = h; face = t.face; found = true; if (anyHit) return true; }
+					if (h > tmin && h < bestT) {
+						bestT = h;
+						face = t.face;
+						if (triangle) *triangle = order[i];
+						found = true;
+						if (anyHit) return true;
+					}
 				}
 			} else if (sp < 94) { stack[sp++] = n.left; stack[sp++] = n.right; }
 		}
