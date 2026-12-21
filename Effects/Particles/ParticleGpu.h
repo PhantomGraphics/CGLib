@@ -36,6 +36,8 @@ struct EmitterParams {
 
     ParticleEmitterShape shape       = ParticleEmitterShape::Point;
     float                shapeRadius = 0.1f;
+    glm::vec3 direction = { 0.f, 1.f, 0.f }; // World-space cone axis.
+    float spreadAngleDegrees = 180.f; // Half-angle. 180 preserves omnidirectional emission.
 };
 
 } // namespace Phantom::Effects::Particles

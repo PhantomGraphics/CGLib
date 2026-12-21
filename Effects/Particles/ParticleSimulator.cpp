@@ -1,4 +1,5 @@
 #include "ParticleSimulator.h"
+#include <algorithm>
 #include <cmath>
 #include "CGLib/VulkanGraphics/VulkanContext.h"
 #include "CGLib/VulkanGraphics/VulkanCommandPool.h"
@@ -103,6 +104,16 @@ void ParticleSimulator::recordUpdate(VkCommandBuffer cmd, uint32_t frameIndex, f
     ubo.speedParams   = glm::vec4(p.speed, p.speedVariance, p.lifeTime, p.size);
     ubo.counts        = glm::uvec4(maxParticles, batch.start, batch.count, batch.seed);
     ubo.shapeParams   = glm::vec4(p.shapeRadius, static_cast<float>(static_cast<uint32_t>(p.shape)), 0.f, 0.f);
+    ubo.directionCos = glm::vec4(0.f, 1.f, 0.f, -1.f);
+    if (std::isfinite(p.spreadAngleDegrees) && p.spreadAngleDegrees >= 0.f && p.spreadAngleDegrees < 180.f) {
+        // Scale before normalizing to avoid overflow with large direction components.
+        const auto axis = glm::abs(p.direction);
+        const float scale = std::max({axis.x, axis.y, axis.z});
+        if (scale > 0.f && std::isfinite(axis.x) && std::isfinite(axis.y) && std::isfinite(axis.z)) {
+            const glm::vec3 scaled(p.direction.x / scale, p.direction.y / scale, p.direction.z / scale);
+            ubo.directionCos = glm::vec4(glm::normalize(scaled), std::cos(glm::radians(p.spreadAngleDegrees)));
+        }
+    }
     simUBO_[frameIndex].write(&ubo, sizeof(ubo));
 
     const uint32_t groups = (maxParticles + 255u) / 256u;

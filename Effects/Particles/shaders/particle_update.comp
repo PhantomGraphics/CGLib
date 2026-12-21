@@ -23,6 +23,7 @@ layout(std140, binding = 1) uniform SimParams {
     vec4  speedParams; // x=speed, y=speedVariance, z=lifeTime, w=size
     uvec4 counts;      // x=maxParticles, y=emitStart, z=emitCount, w=seed
     vec4  shapeParams; // x=shapeRadius, y=shape(0=Point,1=Sphere,2=Box)
+    vec4  directionCos; // xyz = unit cone axis, w = cosine of half-angle
 } sim;
 
 // lowbias32 integer hash (Chris Wellons) -- deterministic per (seed, particle index),
@@ -81,9 +82,20 @@ void main()
             // Box: uniform in [-shapeRadius, shapeRadius]^3.
             offset = (r0 * 2.0 - 1.0) * shapeRadius;
         }
-        // Point shape: offset stays zero, only `dir` (for velocity) is randomized.
-
         float speed = sim.speedParams.x + (r0.z * 2.0 - 1.0) * sim.speedParams.y;
+        if (sim.directionCos.w > -1.0) {
+            vec3 axis = sim.directionCos.xyz;
+            vec3 reference = abs(axis.y) < 0.999 ? vec3(0, 1, 0) : vec3(1, 0, 0);
+            vec3 tangent = normalize(cross(reference, axis));
+            vec3 bitangent = cross(axis, tangent);
+            // A uniform cosine gives equal probability per solid angle in the cone.
+            // Use different random numbers from the spawn offset.
+            float cosAngle = mix(sim.directionCos.w, 1.0, rand01(s + 303u));
+            float sinAngle = sqrt(max(0.0, 1.0 - cosAngle * cosAngle));
+            float azimuth = rand01(s + 404u) * 6.2831853;
+            dir = axis * cosAngle + (tangent * cos(azimuth) + bitangent * sin(azimuth)) * sinAngle;
+            speed = max(0.0, speed);
+        }
 
         p.position = vec4(sim.originDt.xyz + offset, 1.0);
         p.velocity = vec4(dir * speed, sim.speedParams.w);

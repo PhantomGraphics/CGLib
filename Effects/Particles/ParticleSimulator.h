@@ -50,7 +50,7 @@ public:
     bool     isValid()           const { return pipeline_.isValid(); }
 
 private:
-    // std140 layout (112 bytes); field grouping matches the `SimParams` uniform block in
+    // std140 layout (128 bytes); field grouping matches the `SimParams` uniform block in
     // shaders/particle_update.comp exactly -- keep both in sync.
     struct SimUBO {
         glm::vec4  originDt;      // xyz = emitter origin, w = dt
@@ -60,8 +60,9 @@ private:
         glm::vec4  speedParams;   // x=speed, y=speedVariance, z=lifeTime, w=size
         glm::uvec4 counts;        // x=maxParticles, y=emitStart, z=emitCount, w=seed
         glm::vec4  shapeParams;   // x=shapeRadius, y=shape, z/w unused
+        glm::vec4  directionCos; // xyz = unit cone axis, w = cosine of half-angle
     };
-    static_assert(sizeof(SimUBO) == 112, "SimUBO layout changed -- update particle_update.comp SimParams accordingly");
+    static_assert(sizeof(SimUBO) == 128, "SimUBO layout changed -- update particle_update.comp SimParams accordingly");
 
     Shaders          shaders_;
     ParticlePool     pool_;
