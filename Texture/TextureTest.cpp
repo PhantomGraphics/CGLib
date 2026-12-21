@@ -204,6 +204,89 @@ TEST(TextureEvaluator, HdrExportPreservesLinearRgb) {
         (Color{0.5f,0.25f,0.125f,1}));
 }
 
+TEST(TexturePanorama, RoundTripsDimensionsGradientAndSun) {
+    auto recipe=example();
+    recipe.formatVersion=recipe.evaluatorVersion=6;
+    recipe.height=256;
+    auto& gradient=recipe.nodes[0];
+    gradient.type=NodeType::Gradient;
+    gradient.first={0,0,0,1}; gradient.second={1,1,1,1}; gradient.angle=90;
+    Node sun;
+    sun.id="sun"; sun.type=NodeType::Sun; sun.first={1,0.5f,0.25f,1};
+    sun.sun={90,0,2,4,24};
+    recipe.nodes.push_back(sun);
+    recipe.connections={{"pattern","sun",0},{"sun","base",0}};
+    std::string text,d;
+    ASSERT_TRUE(serialize(recipe,text,d)) << d;
+    Recipe loaded;
+    ASSERT_TRUE(deserialize(text,loaded,d)) << d;
+    Image image;
+    ASSERT_TRUE(evaluate(loaded,image,d)) << d;
+    ASSERT_EQ(image.width,512u); ASSERT_EQ(image.height,256u);
+    const auto at=[&](unsigned x,unsigned y){return image.pixels[size_t(y)*image.width+x][0];};
+    EXPECT_NEAR(at(0,0),0.5f/256,1e-6f);
+    EXPECT_NEAR(at(0,255),255.5f/256,1e-6f);
+    EXPECT_GT(at(384,128),24);
+    EXPECT_GT(at(390,128),1);
+    EXPECT_NEAR(at(256,128),128.5f/256,1e-6f);
+    recipe.nodes.back().sun.longitude=180;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    EXPECT_NEAR(at(0,128),at(511,128),1e-4f);
+    EXPECT_GT(at(0,128),24);
+}
+
+TEST(TexturePanorama, PerlinMappingsAreContinuousAcrossLongitude) {
+    auto recipe=example();
+    recipe.formatVersion=recipe.evaluatorVersion=6;
+    recipe.resolution=1024; recipe.height=512;
+    auto& node=recipe.nodes[0];
+    node.type=NodeType::Perlin;
+    node.scale=3; node.seed=57;
+    node.first={0,0,0,1}; node.second={1,1,1,1};
+    node.noise.mode=1; node.noise.lacunarity=2.5f; node.noise.octaves=3;
+    PreviewEvaluator preview;
+    std::string d;
+    ByteImage previous;
+    for (const auto mapping : {NoiseMapping::WrapU,NoiseMapping::Sphere}) {
+        node.mapping=mapping;
+        Image image;
+        ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+        float contrast=0;
+        for (unsigned y : {24u,127u,256u,384u,480u}) {
+            const size_t row=size_t(y)*image.width;
+            EXPECT_NEAR(image.pixels[row][0],image.pixels[row+image.width-1][0],0.04f);
+            contrast=std::max(contrast,std::abs(image.pixels[row][0]-image.pixels[row+image.width/4][0]));
+        }
+        EXPECT_GT(contrast,0.02f);
+        ByteImage cached, uncached;
+        ASSERT_TRUE(preview.evaluate(recipe,cached,d)) << d;
+        ASSERT_TRUE(evaluateSrgb8(recipe,uncached,d,true)) << d;
+        EXPECT_EQ(cached.pixels,uncached.pixels);
+        EXPECT_NE(cached.pixels,previous.pixels);
+        previous=std::move(cached);
+    }
+}
+
+TEST(TexturePanorama, RectangularPaintUpdatesPreviewAtWrappedEdges) {
+    auto recipe=example();
+    recipe.formatVersion=recipe.evaluatorVersion=6; recipe.height=256;
+    recipe.nodes[0].type=NodeType::Paint;
+    PreviewEvaluator preview;
+    ByteImage cached, full;
+    std::string d;
+    ASSERT_TRUE(preview.evaluate(recipe,cached,d)) << d;
+    Stroke stroke;
+    stroke.wrapU=true;
+    stroke.radius=0.05f; stroke.radiusV=0.1f;
+    stroke.samples={{0.99f,0.95f}};
+    recipe.nodes[0].strokes.push_back(stroke);
+    ASSERT_TRUE(preview.evaluate(recipe,cached,d)) << d;
+    ASSERT_TRUE(evaluateSrgb8(recipe,full,d,true)) << d;
+    ASSERT_EQ(cached.pixels,full.pixels);
+    EXPECT_GT(cached.pixels[(size_t(243)*512)*4+3],0);
+    EXPECT_EQ(cached.pixels[3],0);
+}
+
 TEST(TexturePaint, InterpolationEraseAndClip) {
     auto r=example(); r.formatVersion=r.evaluatorVersion=2; r.nodes[0].type=NodeType::Paint;
     Stroke s; s.radius=0.04f; s.hardness=1; s.samples={{0.1f,0.5f},{0.9f,0.5f}};

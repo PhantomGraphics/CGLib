@@ -6,6 +6,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <numbers>
 #include <sstream>
 #include <tuple>
 #include <thread>
@@ -37,7 +38,7 @@ const std::vector<NodeInfo>& catalog() {
         {NodeType::Mandelbrot,"mandelbrot",0},{NodeType::Julia,"julia",0},
         {NodeType::HeightOutput,"height_output",1},{NodeType::OcclusionOutput,"occlusion_output",1},
         {NodeType::RoughnessOutput,"roughness_output",1},{NodeType::MetallicOutput,"metallic_output",1},
-        {NodeType::Stripe,"stripe",0}};
+        {NodeType::Stripe,"stripe",0},{NodeType::Sun,"sun",1}};
     return items;
 }
 static const NodeInfo* info(NodeType type) {
@@ -58,9 +59,11 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 5 || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
-    if (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)
-        return fail(d,"Resolution must be 512, 1024, 2048 or 4096");
+    if (r.formatVersion < 1 || r.formatVersion > 6 || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
+    if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
+        return fail(d,"Legacy resolution must be square: 512, 1024, 2048 or 4096");
+    if (!r.resolution || r.resolution > 4096 || r.imageHeight() > 4096)
+        return fail(d,"Image width and height must be in [1,4096]");
     if (r.nodes.empty() || r.nodes.size() > 256) return fail(d,"Graph must contain 1..256 nodes");
     g.inputs.resize(r.nodes.size());
     size_t sampleCount = 0, strokeCount = 0;
@@ -77,7 +80,18 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
         if (node.type == NodeType::Paint && r.formatVersion < 2) return fail(d,"Paint requires recipe version 2");
         if (scalarOutput(node.type) && r.formatVersion < 4) return fail(d,"Scalar output nodes require recipe version 4");
         if (node.type == NodeType::Stripe && r.formatVersion < 5) return fail(d,"Stripe requires recipe version 5");
-        if (!std::isfinite(node.angle) || std::abs(node.angle) > 3600) return fail(d,"Invalid stripe angle");
+        if (!std::isfinite(node.angle) || std::abs(node.angle) > 3600 ||
+            (node.angle != 0 && node.type != NodeType::Stripe && node.type != NodeType::Gradient)) return fail(d,"Invalid node angle");
+        if (r.formatVersion < 6 && (node.type == NodeType::Sun || (node.type == NodeType::Gradient && node.angle != 0)
+            || node.mapping != NoiseMapping::Plane)) return fail(d,"Panorama nodes and settings require recipe version 6");
+        if (node.mapping > NoiseMapping::Sphere || (node.mapping != NoiseMapping::Plane && node.type != NodeType::Perlin))
+            return fail(d,"Invalid Perlin mapping");
+        if (node.type == NodeType::Sun) {
+            const auto& s=node.sun;
+            if (!std::isfinite(s.longitude) || std::abs(s.longitude)>3600 || !std::isfinite(s.latitude) || std::abs(s.latitude)>90 ||
+                !(s.radius>0 && s.radius<=90) || !(s.glow>=0 && s.radius+s.glow<=180) || !validHdrChannel(s.intensity))
+                return fail(d,"Invalid sun longitude, latitude, radius, glow or intensity");
+        }
         if (node.type != NodeType::Paint && !node.strokes.empty()) return fail(d,"Strokes require a paint node");
         if (procedural(node.type) && r.formatVersion<3) return fail(d,"Procedural nodes require recipe version 3");
         if (node.type==NodeType::Perlin) {
@@ -159,20 +173,20 @@ static uint8_t encode(float value,bool rgb) {
     if (rgb) value=value<=0.0031308f ? value*12.92f : 1.055f*std::pow(value,1.0f/2.4f)-0.055f;
     return static_cast<uint8_t>(std::lround(value*255));
 }
-static bool rasterPaint(const Node& node, unsigned size, Image& image, std::string& d, const std::atomic_bool* cancel,
+static bool rasterPaint(const Node& node, unsigned width, unsigned height, Image& image, std::string& d, const std::atomic_bool* cancel,
     size_t firstStroke=0,bool keep=false,unsigned top=0,unsigned bottom=0) {
-    image.width = image.height = size;
-    if (!keep) image.pixels.assign(size_t(size)*size, Color{0,0,0,0});
-    if (!bottom) bottom=size;
+    image.width=width; image.height=height;
+    if (!keep) image.pixels.assign(size_t(width)*height, Color{0,0,0,0});
+    if (!bottom) bottom=height;
     parallelBands(bottom-top,[&](unsigned begin,unsigned end) {
       begin+=top; end+=top;
       for (size_t index=firstStroke;index<node.strokes.size();++index) {
         const auto& s=node.strokes[index];
-        const float radiusU=s.radius*size, radiusVPx=(s.radiusV>0 ? s.radiusV : s.radius)*size;
+        const float radiusU=s.radius*width, radiusVPx=(s.radiusV>0 ? s.radiusV : s.radius)*height;
         auto stamp = [&](float u, float v) {
             if (cancel && cancel->load()) return false;
-            float cx=u*size, cy=v*size;
-            int left=std::max(0,int(std::floor(cx-radiusU))), right=std::min(int(size)-1,int(std::ceil(cx+radiusU)));
+            float cx=u*width, cy=v*height;
+            int left=std::max(0,int(std::floor(cx-radiusU))), right=std::min(int(width)-1,int(std::ceil(cx+radiusU)));
             int top=std::max(int(begin),int(std::floor(cy-radiusVPx))), bottom=std::min(int(end)-1,int(std::ceil(cy+radiusVPx)));
             for (int y=top;y<=bottom;++y) {
                 if (cancel && cancel->load()) return false;
@@ -182,7 +196,7 @@ static bool rasterPaint(const Node& node, unsigned size, Image& image, std::stri
                     if (distance >= 1) continue;
                     float coverage=distance <= s.hardness ? 1 : (1-distance)/(1-s.hardness);
                     float alpha=coverage*s.strength*s.color[3];
-                    auto& pixel=image.pixels[size_t(y)*size+x];
+                    auto& pixel=image.pixels[size_t(y)*width+x];
                     if (s.erase) { pixel[3]*=1-alpha; if (pixel[3]==0) pixel={0,0,0,0}; }
                     else pixel=over(pixel,s.color,alpha);
                 }
@@ -196,7 +210,7 @@ static bool rasterPaint(const Node& node, unsigned size, Image& image, std::stri
                     if (!stamp(u+float(shiftU),v+float(shiftV))) return false;
             return true;
         };
-        const float step=std::max(std::min(s.radius,s.radiusV>0 ? s.radiusV : s.radius)*0.25f,0.5f/size);
+        const float step=std::max(std::min(s.radius,s.radiusV>0 ? s.radiusV : s.radius)*0.25f,0.5f/std::max(width,height));
         if (!dab(s.samples.front()[0],s.samples.front()[1])) return;
         // Carry arc length across samples, so adding collinear mouse samples does
         // not increase opacity. The last point is stamped exactly once.
@@ -220,50 +234,100 @@ static bool rasterPaint(const Node& node, unsigned size, Image& image, std::stri
     return true;
 }
 struct Region { unsigned left=0,top=0,right=0,bottom=0; };
+constexpr float pi=std::numbers::pi_v<float>;
+static std::array<float,3> direction(float longitude,float latitude) {
+    const float horizontal=std::cos(latitude);
+    return {std::cos(longitude)*horizontal,std::sin(latitude),std::sin(longitude)*horizontal};
+}
+static float smoothRamp(float low,float high,float value) {
+    if (high<=low) return value>=high ? 1.0f : 0.0f;
+    const float t=std::clamp((value-low)/(high-low),0.0f,1.0f);
+    return t*t*(3-2*t);
+}
 static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool blueFirst, std::string& d, const std::atomic_bool* cancel,
     const std::vector<Image>* prepared=nullptr,const Region* region=nullptr,std::vector<Image>* retain=nullptr) {
     Graph g; if (!prepare(r,g,d)) return false;
     if (cancel && cancel->load()) return fail(d,"Evaluation cancelled");
+    const unsigned width=r.resolution, height=r.imageHeight();
     std::vector<Image> generated;
     if (!prepared) {
         generated.resize(r.nodes.size());
         for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Paint)
-            if (!rasterPaint(r.nodes[n],r.resolution,generated[n],d,cancel)) return false;
+            if (!rasterPaint(r.nodes[n],width,height,generated[n],d,cancel)) return false;
     }
     std::vector<std::optional<Math::Noise::PerlinNoise>> noises(r.nodes.size());
     for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Perlin) noises[n].emplace(r.nodes[n].seed);
     std::atomic_bool failed=false;
     const auto& paint=prepared ? *prepared : generated;
-    if (image) { image->width=image->height=r.resolution; image->pixels.resize(size_t(r.resolution)*r.resolution); }
-    if (bytes && !region) { bytes->width=bytes->height=r.resolution; bytes->pixels.resize(size_t(r.resolution)*r.resolution*4); }
+    struct Projection {
+        float gradientU=1, gradientV=0;
+        std::array<float,3> sunDirection{};
+        float diskOuter=0, diskInner=0, glowOuter=0;
+    };
+    std::vector<Projection> projections(r.nodes.size());
+    bool spherical=false, wrapU=false;
+    for (size_t n=0;n<r.nodes.size();++n) {
+        const auto& node=r.nodes[n];
+        auto& p=projections[n];
+        spherical |= node.type==NodeType::Sun || node.mapping==NoiseMapping::Sphere;
+        wrapU |= node.mapping==NoiseMapping::WrapU;
+        if (node.type==NodeType::Gradient && node.angle!=0) {
+            const float angle=node.angle*(pi/180);
+            const float x=std::cos(angle), y=std::sin(angle);
+            const float extent=std::abs(x)+std::abs(y);
+            p.gradientU=x/extent; p.gradientV=y/extent;
+        }
+        if (node.type==NodeType::Sun) {
+            const auto& s=node.sun;
+            p.sunDirection=direction(s.longitude*(pi/180),s.latitude*(pi/180));
+            const float radius=s.radius*(pi/180);
+            const float halfPixel=0.5f*std::max(2*pi/width,pi/height);
+            p.diskOuter=std::cos(std::min(pi,radius+halfPixel));
+            p.diskInner=std::cos(std::max(0.0f,radius-halfPixel));
+            p.glowOuter=std::cos(std::min(pi,radius+halfPixel+s.glow*(pi/180)));
+        }
+    }
+    if (image) { image->width=width; image->height=height; image->pixels.resize(size_t(width)*height); }
+    if (bytes && !region) { bytes->width=width; bytes->height=height; bytes->pixels.resize(size_t(width)*height*4); }
     const size_t output=g.ids.find(r.output)->second;
-    const Region area=region ? *region : Region{0,0,r.resolution,r.resolution};
+    const Region area=region ? *region : Region{0,0,width,height};
     parallelBands(area.bottom-area.top,[&](unsigned begin,unsigned end) {
       begin+=area.top; end+=area.top;
       std::vector<Color> values(r.nodes.size());
       for (unsigned y=begin;y<end;++y) {
         if (cancel && cancel->load()) return;
         for (unsigned x=area.left;x<area.right;++x) {
-            float u=(float(x)+0.5f)/r.resolution;
+            const float u=(float(x)+0.5f)/width, v=(float(y)+0.5f)/height;
+            const float longitude=(u-0.5f)*(2*pi);
+            const auto sphere=spherical ? direction(longitude,(0.5f-v)*pi) : std::array<float,3>{};
+            const auto cylinder=wrapU ? std::array<float,3>{std::cos(longitude)/(2*pi),v,std::sin(longitude)/(2*pi)}
+                                      : std::array<float,3>{};
             for (size_t n : g.order) {
                 const auto& node=r.nodes[n]; const auto& in=g.inputs[n]; Color c=node.first;
                 switch (node.type) {
                 case NodeType::Solid: break;
-                case NodeType::Gradient: c=mix(node.first,node.second,u); break;
-                case NodeType::Checker: c=((uint64_t(x)*node.scale/r.resolution+uint64_t(y)*node.scale/r.resolution)&1) ? node.second:node.first; break;
+                case NodeType::Gradient: {
+                    const auto& p=projections[n];
+                    const float t=node.angle==0 ? u : 0.5f+(u-0.5f)*p.gradientU+(v-0.5f)*p.gradientV;
+                    c=mix(node.first,node.second,t); break;
+                }
+                case NodeType::Checker: c=((uint64_t(x)*node.scale/width+uint64_t(y)*node.scale/height)&1) ? node.second:node.first; break;
                 case NodeType::Stripe: {
                     // `scale` bands across the image width at angle 0; rotated stripes tile seamlessly only for multiples of 90 degrees.
-                    const float radians=node.angle*3.14159265358979f/180.0f, v=(float(y)+0.5f)/r.resolution;
+                    const float radians=node.angle*3.14159265358979f/180.0f;
                     const float p=(u*std::cos(radians)+v*std::sin(radians))*float(node.scale);
                     c=(int64_t(std::floor(p))&1) ? node.second:node.first; break;
                 }
                 case NodeType::Noise: {
-                    auto a=uint32_t(uint64_t(x)*node.scale/r.resolution), b=uint32_t(uint64_t(y)*node.scale/r.resolution);
+                    auto a=uint32_t(uint64_t(x)*node.scale/width), b=uint32_t(uint64_t(y)*node.scale/height);
                     c=mix(node.first,node.second,float(hash(node.seed ^ hash(a) ^ hash(b+0x9e3779b9u))>>8)/16777215.0f); break;
                 }
                 case NodeType::Perlin: {
-                    const float v=(float(y)+0.5f)/r.resolution;
-                    auto value=Math::Noise::evaluateFractal([&](float f) { return noises[n]->sample2D(u*node.scale*f,v*node.scale*f); },fractalSettings(node.noise));
+                    auto value=Math::Noise::evaluateFractal([&](float f) {
+                        if (node.mapping==NoiseMapping::Plane) return noises[n]->sample2D(u*node.scale*f,v*node.scale*f);
+                        const auto& xyz=node.mapping==NoiseMapping::Sphere ? sphere : cylinder;
+                        return noises[n]->sample3D(xyz[0]*node.scale*f,xyz[1]*node.scale*f,xyz[2]*node.scale*f);
+                    },fractalSettings(node.noise));
                     if (!value) { failed=true; return; }
                     float t=*value;
                     if (node.noise.mode<=1) t=0.5f*t+0.5f;
@@ -272,8 +336,8 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                 case NodeType::Mandelbrot:
                 case NodeType::Julia: {
                     const auto& s=node.escape;
-                    const double real=s.centerReal+((double(x)+0.5)/r.resolution-0.5)*s.width;
-                    const double imaginary=s.centerImaginary+(0.5-(double(y)+0.5)/r.resolution)*s.width;
+                    const double real=s.centerReal+((double(x)+0.5)/width-0.5)*s.width;
+                    const double imaginary=s.centerImaginary+(0.5-(double(y)+0.5)/height)*(s.width*(double(height)/width));
                     const bool julia=node.type==NodeType::Julia;
                     const auto value=Math::Fractal::evaluate(julia ? real : 0,julia ? imaginary : 0,
                         julia ? s.constantReal : real,julia ? s.constantImaginary : imaginary,s.iterations,
@@ -293,11 +357,25 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                 case NodeType::HeightOutput: case NodeType::OcclusionOutput:
                 case NodeType::RoughnessOutput: case NodeType::MetallicOutput:
                     c={values[in[0]][0],values[in[0]][0],values[in[0]][0],1}; break;
-                case NodeType::Paint: c=paint[n].pixels[size_t(y)*r.resolution+x]; break;
+                case NodeType::Paint: c=paint[n].pixels[size_t(y)*width+x]; break;
+                case NodeType::Sun: {
+                    const auto& p=projections[n];
+                    const float cosine=sphere[0]*p.sunDirection[0]+sphere[1]*p.sunDirection[1]+sphere[2]*p.sunDirection[2];
+                    const float disk=smoothRamp(p.diskOuter,p.diskInner,cosine);
+                    const float glow=node.sun.glow>0 ? smoothRamp(p.glowOuter,p.diskOuter,cosine) : 0;
+                    const float coverage=disk+(1-disk)*0.15f*glow;
+                    c=values[in[0]];
+                    for (size_t k=0;k<3;++k) {
+                        const double radiance=double(c[k])+double(node.first[k])*node.sun.intensity*coverage;
+                        c[k]=static_cast<float>(std::min(radiance,double(std::nextafter(rgbeLimit,0.0f))));
+                    }
+                    c[3]=std::max(c[3],coverage);
+                    break;
+                }
                 }
                 values[n]=c;
             }
-            const size_t at=size_t(y)*r.resolution+x;
+            const size_t at=size_t(y)*width+x;
             const auto color=values[output];
             if (image) image->pixels[at]=color;
             else {
@@ -330,7 +408,7 @@ static bool sameStroke(const Stroke& a,const Stroke& b) {
     return a.color==b.color && a.radius==b.radius && a.strength==b.strength && a.hardness==b.hardness && a.erase==b.erase && a.radiusV==b.radiusV && a.wrapU==b.wrapU && a.wrapV==b.wrapV && a.samples==b.samples;
 }
 static bool appendOnly(const Recipe& a,const Recipe& b) {
-    if (a.formatVersion!=b.formatVersion || a.evaluatorVersion!=b.evaluatorVersion || a.resolution!=b.resolution || a.output!=b.output ||
+    if (a.formatVersion!=b.formatVersion || a.evaluatorVersion!=b.evaluatorVersion || a.resolution!=b.resolution || a.imageHeight()!=b.imageHeight() || a.output!=b.output ||
         a.nodes.size()!=b.nodes.size() || a.connections.size()!=b.connections.size()) return false;
     for (size_t i=0;i<a.connections.size();++i) {
         const auto& x=a.connections[i]; const auto& y=b.connections[i];
@@ -338,12 +416,13 @@ static bool appendOnly(const Recipe& a,const Recipe& b) {
     }
     for (size_t i=0;i<a.nodes.size();++i) {
         const auto& x=a.nodes[i]; const auto& y=b.nodes[i];
-        if (x.id!=y.id || x.type!=y.type || x.first!=y.first || x.second!=y.second || x.seed!=y.seed || x.scale!=y.scale || x.angle!=y.angle || x.noise!=y.noise || x.escape!=y.escape || x.strokes.size()>y.strokes.size()) return false;
+        if (x.id!=y.id || x.type!=y.type || x.first!=y.first || x.second!=y.second || x.seed!=y.seed || x.scale!=y.scale || x.angle!=y.angle ||
+            x.mapping!=y.mapping || x.sun!=y.sun || x.noise!=y.noise || x.escape!=y.escape || x.strokes.size()>y.strokes.size()) return false;
         for (size_t k=0;k<x.strokes.size();++k) if (!sameStroke(x.strokes[k],y.strokes[k])) return false;
     }
     return true;
 }
-static Region strokeBounds(const Node& node,size_t first,unsigned size) {
+static Region strokeBounds(const Node& node,size_t first,unsigned width,unsigned height) {
     float left=1,top=1,right=0,bottom=0;
     for (size_t i=first;i<node.strokes.size();++i) {
         const auto& s=node.strokes[i];
@@ -355,9 +434,9 @@ static Region strokeBounds(const Node& node,size_t first,unsigned size) {
         if (s.wrapU) { left=0; right=1; }   // the wrapped copies may land anywhere along the axis
         if (s.wrapV) { top=0; bottom=1; }
     }
-    auto lower=[&](float v){return unsigned(std::clamp(std::floor(v*size),0.0f,float(size)));};
-    auto upper=[&](float v){return unsigned(std::clamp(std::ceil(v*size)+1,0.0f,float(size)));};
-    return {lower(left),lower(top),upper(right),upper(bottom)};
+    auto lower=[](float v,unsigned extent){return unsigned(std::clamp(std::floor(v*extent),0.0f,float(extent)));};
+    auto upper=[](float v,unsigned extent){return unsigned(std::clamp(std::ceil(v*extent)+1,0.0f,float(extent)));};
+    return {lower(left,width),lower(top,height),upper(right,width),upper(bottom,height)};
 }
 bool PreviewEvaluator::evaluate(const Recipe& recipe,ByteImage& destination,std::string& d,const std::atomic_bool* cancel) {
     if (!validate(recipe,d)) return false;
@@ -365,11 +444,11 @@ bool PreviewEvaluator::evaluate(const Recipe& recipe,ByteImage& destination,std:
     if (state_ && appendOnly(state_->recipe,recipe)) {
         struct Backup { size_t node; Region area; std::vector<Color> pixels; };
         std::vector<Backup> backups;
-        Region dirty{recipe.resolution,recipe.resolution,0,0};
+        Region dirty{recipe.resolution,recipe.imageHeight(),0,0};
         for (size_t n=0;n<recipe.nodes.size();++n) {
             const size_t first=state_->recipe.nodes[n].strokes.size();
             if (first==recipe.nodes[n].strokes.size()) continue;
-            const auto area=strokeBounds(recipe.nodes[n],first,recipe.resolution);
+            const auto area=strokeBounds(recipe.nodes[n],first,recipe.resolution,recipe.imageHeight());
             if (area.left>=area.right || area.top>=area.bottom) continue;
             Backup backup{n,area,{}};
             const size_t width=area.right-area.left;
@@ -405,7 +484,7 @@ bool PreviewEvaluator::evaluate(const Recipe& recipe,ByteImage& destination,std:
         };
         for (const auto& backup:backups) {
             const size_t first=state_->recipe.nodes[backup.node].strokes.size();
-            if (!rasterPaint(recipe.nodes[backup.node],recipe.resolution,state_->paint[backup.node],d,cancel,first,true,backup.area.top,backup.area.bottom)) { restore(); return false; }
+            if (!rasterPaint(recipe.nodes[backup.node],recipe.resolution,recipe.imageHeight(),state_->paint[backup.node],d,cancel,first,true,backup.area.top,backup.area.bottom)) { restore(); return false; }
         }
         if (changed && !evaluateInto(recipe,nullptr,&state_->bytes,true,d,cancel,&state_->paint,&dirty)) { restore(); return false; }
         ByteImage result=state_->bytes;
@@ -421,13 +500,22 @@ bool PreviewEvaluator::evaluate(const Recipe& recipe,ByteImage& destination,std:
 }
 bool serialize(const Recipe& r, std::string& result, std::string& d) {
     if (!validate(r,d)) return false;
-    Json j={{"format_version",r.formatVersion},{"evaluator_version",r.evaluatorVersion},{"resolution",r.resolution},{"output",r.output},
+    Json j={{"format_version",r.formatVersion},{"evaluator_version",r.evaluatorVersion},{"output",r.output},
         {"nodes",Json::array()},{"connections",Json::array()},{"external_dependencies",Json::array()}};
+    if (r.formatVersion>=6) {
+        j["width"]=r.resolution; j["height"]=r.imageHeight();
+    } else j["resolution"]=r.resolution;
     auto nodes=r.nodes; std::sort(nodes.begin(),nodes.end(),[](const Node& a,const Node& b){return a.id<b.id;});
     for (const auto& n:nodes) {
         Json v={{"id",n.id},{"type",info(n.type)->name},{"first",n.first},{"second",n.second},
             {"seed",n.seed},{"scale",n.scale},{"position",{n.x,n.y}}};
         if (n.type==NodeType::Stripe) v["angle"]=n.angle;
+        if (n.type==NodeType::Gradient && n.angle!=0) v["angle"]=n.angle;
+        if (n.mapping!=NoiseMapping::Plane) v["mapping"]=static_cast<unsigned>(n.mapping);
+        if (n.type==NodeType::Sun) {
+            const auto& s=n.sun;
+            v["sun"]={{"longitude",s.longitude},{"latitude",s.latitude},{"radius",s.radius},{"glow",s.glow},{"intensity",s.intensity}};
+        }
         if (n.type==NodeType::Perlin) {
             const auto& s=n.noise;
             v["noise"]={{"mode",s.mode},{"octaves",s.octaves},{"lacunarity",s.lacunarity},{"gain",s.gain},
@@ -463,7 +551,14 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
     try {
         Recipe r;
         r.formatVersion=integer(j.at("format_version")); r.evaluatorVersion=integer(j.at("evaluator_version"));
-        r.resolution=integer(j.at("resolution")); r.output=j.at("output").get<std::string>();
+        if (r.formatVersion>=6) {
+            r.resolution=integer(j.at("width")); r.height=integer(j.at("height"));
+            if (!r.height || j.contains("resolution")) return fail(d,"Version 6 requires width and height");
+        } else {
+            if (j.contains("width") || j.contains("height")) return fail(d,"Width and height require recipe version 6");
+            r.resolution=integer(j.at("resolution"));
+        }
+        r.output=j.at("output").get<std::string>();
         if (!j.at("nodes").is_array() || !j.at("connections").is_array() || !j.at("external_dependencies").is_array() || !j.at("external_dependencies").empty()) return fail(d,"Unsupported recipe structure/dependencies");
         for (const auto& v:j.at("nodes")) {
             Node n; n.id=v.at("id").get<std::string>(); auto name=v.at("type").get<std::string>();
@@ -476,7 +571,13 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
             if (v.at("seed").get<uint64_t>()>UINT32_MAX) return fail(d,"Invalid seed");
             n.seed=integer(v.at("seed")); n.scale=integer(v.at("scale"));
             n.x=v.at("position").at(0).get<float>(); n.y=v.at("position").at(1).get<float>();
-            if (n.type==NodeType::Stripe) n.angle=v.value("angle",0.0f);
+            n.angle=v.value("angle",0.0f);
+            if (v.contains("mapping")) n.mapping=static_cast<NoiseMapping>(integer(v.at("mapping")));
+            if (n.type==NodeType::Sun) {
+                const auto& s=v.at("sun");
+                n.sun={s.at("longitude").get<float>(),s.at("latitude").get<float>(),s.at("radius").get<float>(),
+                    s.at("glow").get<float>(),s.at("intensity").get<float>()};
+            }
             if (n.type==NodeType::Perlin) {
                 const auto& s=v.at("noise");
                 n.noise={integer(s.at("mode")),integer(s.at("octaves")),s.at("lacunarity").get<float>(),s.at("gain").get<float>(),

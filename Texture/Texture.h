@@ -10,7 +10,12 @@
 namespace Phantom::Texture {
 using Color = std::array<float, 4>; // Straight alpha, linear RGB.
 enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia,
-    HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe };
+    HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe, Sun };
+enum class NoiseMapping : unsigned { Plane, WrapU, Sphere };
+struct SunSettings {
+    float longitude = 0, latitude = 30, radius = 0.5f, glow = 2, intensity = 20;
+    bool operator==(const SunSettings&) const = default;
+};
 struct NoiseSettings {
     unsigned mode = 0, octaves = 5;
     float lacunarity = 2, gain = 0.5f, ridgeOffset = 1, ridgeFeedback = 2;
@@ -38,7 +43,9 @@ struct Node {
     Color first{0, 0, 0, 1}, second{1, 1, 1, 1};
     uint32_t seed = 0;
     unsigned scale = 8;
-    float angle = 0; // Stripe only: degrees; 0 = stripes vary along U (vertical bands).
+    float angle = 0; // Stripe and gradient: degrees from the positive U axis toward V.
+    NoiseMapping mapping = NoiseMapping::Plane;
+    SunSettings sun;
     NoiseSettings noise;
     EscapeSettings escape;
     float x = 0, y = 0; // Editor placement, not evaluation coordinates.
@@ -50,6 +57,8 @@ struct Recipe {
     std::vector<Node> nodes;
     std::vector<Connection> connections;
     std::string output;
+    unsigned height = 0; // Zero uses the legacy square size.
+    unsigned imageHeight() const { return height ? height : resolution; }
 };
 struct Image { unsigned width = 0, height = 0; std::vector<Color> pixels; };
 struct ByteImage { unsigned width = 0, height = 0; std::vector<uint8_t> pixels; };

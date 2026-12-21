@@ -30,6 +30,21 @@ All ordinary sources produce linear RGBA color; Base Color is terminal and canno
 
 PNG output converts linear RGB to sRGB and keeps alpha linear. Stateless evaluation regenerates pixels from the recipe. The optional preview context retains only derived memory; no disk cache is required. Examples and tests use synthetic data only.
 
+## Recipe version 6
+
+Version 6 stores independent integer `width` and `height` in 1–4096 pixels
+in place of `resolution`. Recipes from versions 1–5 keep their square format.
+Gradient `angle` is measured in degrees from positive U toward positive V.
+The `sun` node takes a sky color input and adds radiance in the direction
+specified by `sun.longitude` and `sun.latitude`. The same settings object
+stores angular disk `radius`, angular `glow` width, and linear `intensity`.
+Longitude zero is +X and latitude +90 is +Y. The azimuth seam is at −X, matching
+the renderer's equirectangular environment sampling.
+
+Perlin's optional `mapping` selects plane (0), cylindrical U repeat (1),
+or sphere (2). Both 3D mappings remain continuous across the longitude seam at
+each octave, including when lacunarity is fractional.
+
 ## Paint (recipe/evaluator version 2)
 
 Version 1 remains supported. Version 2 adds `paint`, a zero-input linear RGBA source
