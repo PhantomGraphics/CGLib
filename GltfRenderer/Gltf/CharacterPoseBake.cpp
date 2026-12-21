@@ -27,6 +27,11 @@ std::vector<BakedPrimitive> bakeSkinnedPose(const CharacterPoseSource& src, doub
     if (!doc.skins.empty())
         skin = evaluateCharacterSkin(src, /*skinIndex=*/0, framePosition, fps);
 
+    // A primitive without joints (a rigid part of the hierarchy) sits where its node is, as in the viewport: the placed clip and the bone
+    // deltas move that node. Skinned primitives ignore their node (glTF), the skin matrices already carry the joints' transforms.
+    std::vector<glm::mat4> nodeGlobals;
+    bool nodeGlobalsReady = false;
+
     // Flattens meshes[]/primitives[] in the same traversal order as
     // PhantomStudioSkinnedRenderer::updateMorphs()/PhantomStudioScene.cpp's countMorphTargets(), so
     // the manual override's indices line up.
@@ -59,6 +64,13 @@ std::vector<BakedPrimitive> bakeSkinnedPose(const CharacterPoseSource& src, doub
             GltfAccessorView jointsView (doc, hasJoints ? prim.jointsAccessor    : prim.positionAccessor);
             GltfAccessorView weightsView(doc, hasJoints ? prim.weightsAccessor   : prim.positionAccessor);
 
+            glm::mat4 node(1.f);
+            if (!hasJoints && nodeIndex >= 0) {
+                if (!nodeGlobalsReady) { nodeGlobals = evaluateCharacterNodeGlobals(src, framePosition, fps); nodeGlobalsReady = true; }
+                if (nodeIndex < static_cast<int>(nodeGlobals.size())) node = nodeGlobals[nodeIndex];
+            }
+            const glm::mat3 nodeNormal = std::abs(glm::determinant(glm::mat3(node))) > 1e-12f ? glm::inverseTranspose(glm::mat3(node)) : glm::mat3(node);
+
             BakedPrimitive baked;
             baked.materialIndex = prim.materialIndex;
             baked.mesh.vertices.resize(vertexCount);
@@ -81,6 +93,9 @@ std::vector<BakedPrimitive> bakeSkinnedPose(const CharacterPoseSource& src, doub
                     }
                     pos = glm::vec3(skinMat * glm::vec4(basePos, 1.0f));
                     nrm = glm::inverseTranspose(glm::mat3(skinMat)) * baseNrm;
+                } else if (nodeIndex >= 0) {
+                    pos = glm::vec3(node * glm::vec4(basePos, 1.0f));
+                    nrm = nodeNormal * baseNrm;
                 }
                 const float nrmLenSq = glm::dot(nrm, nrm);
                 if (nrmLenSq > 1e-12f) nrm *= (1.0f / std::sqrt(nrmLenSq));

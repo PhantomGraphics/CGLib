@@ -16,7 +16,8 @@ namespace Phantom::Gltf {
 	};
 
 	// One entry per mesh primitive that has positions and triangles, in meshes[] / primitives[] order. Positions and normals
-	// are in the document's local (root-transform-relative) space; callers apply their own object transform on top.
+	// are in the document's local space; callers apply their own object transform on top. A primitive without joints is placed by its node's
+	// pose (the clip and the bone deltas move the node, as in the viewport); a skinned one by its skin matrices.
 	// Morph weights use the same priority as the viewport (clip, then manual override, then keys); skinning uses
     // doc.skins[0] when the primitive has joints. Returns empty without a document or for an out-of-range weighted joint.
 	std::vector<BakedPrimitive> bakeSkinnedPose(const CharacterPoseSource& src, double framePosition, double fps);

@@ -170,6 +170,31 @@ TEST(CharacterPoseBake, OutOfRangeWeightedJointReturnsEmpty) {
     EXPECT_TRUE(bakeSkinnedPose(src, 0.0, 30.0).empty());
 }
 
+TEST(CharacterPoseBake, APrimitiveWithoutJointsIsPlacedByItsNode)
+{
+    // A rigid part of a hierarchy (no JOINTS_0 / WEIGHTS_0): the node's own transform places it, as in the viewport.
+    auto doc = buildRiggedQuadDoc();
+    auto& prim = doc->meshes[0].primitives[0];
+    prim.jointsAccessor = -1;
+    prim.weightsAccessor = -1;
+    doc->nodes[1].translation = { 0.f, 3.f, 0.f };
+    doc->nodes[1].scale = { 2.f, 2.f, 2.f };
+    CharacterPoseSource src;
+    src.doc = doc.get();
+    const auto baked = bakeSkinnedPose(src, 0.0, 30.0);
+    ASSERT_EQ(1u, baked.size());
+    ASSERT_EQ(4u, baked[0].mesh.vertices.size());
+    // The quad spans x,z in [-0.5, 0.5] at y = 0: doubled, then lifted by 3. The joint node's offset (2,0,0) does not apply to it.
+    const float expectedX[] = { -1.f, 1.f, 1.f, -1.f };
+    const float expectedZ[] = { -1.f, -1.f, 1.f, 1.f };
+    for (size_t i = 0; i < 4; ++i) {
+        EXPECT_NEAR(expectedX[i], baked[0].mesh.vertices[i].pos[0], 1e-5f);
+        EXPECT_NEAR(3.f, baked[0].mesh.vertices[i].pos[1], 1e-5f);
+        EXPECT_NEAR(expectedZ[i], baked[0].mesh.vertices[i].pos[2], 1e-5f);
+        EXPECT_NEAR(1.f, baked[0].mesh.vertices[i].nrm[1], 1e-5f);   // the normal is renormalised after a uniform scale
+    }
+}
+
 TEST(CharacterPoseBake, BindPoseBakesSkinTranslationIntoPositions)
 {
     const auto doc = buildRiggedQuadDoc();
