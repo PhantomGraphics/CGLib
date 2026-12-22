@@ -101,7 +101,7 @@ bool VulkanPipeline::create(const VulkanContext& ctx,
 
     VkPipelineColorBlendStateCreateInfo cb{};
     cb.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    cb.attachmentCount = 1;
+    cb.attachmentCount = cfg.colorAttachmentCount;
     cb.pAttachments    = &cba;
 
     VkDynamicState dynStates[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };

@@ -55,6 +55,15 @@ struct GlobalUBO {
 };  // 432 bytes, std140 OK
 static_assert(sizeof(GlobalUBO)==432 && offsetof(GlobalUBO,clipPlane)==416);
 
+// std140 block at set 0 binding 11: the extra shadow maps of GltfSceneRenderer::setShadowMaps (gltf.frag).
+struct ShadowBlockGpu {
+    static constexpr int kLights = 8, kLayers = 16;
+    glm::ivec4 lightInfo[kLights]; // x = first array layer, y = layer count (0 = no map), z = kind, w unused
+    glm::vec4  lightData[kLights]; // projected: x = texel world size per unit distance, y = constant texel world size
+    glm::mat4  matrices[kLayers];  // light view-projection of each array layer
+};
+static_assert(sizeof(ShadowBlockGpu) == 8 * 16 + 8 * 16 + 16 * 64);
+
 // set=1 binding 0: per-material UBO (frag)
 struct MaterialUBO {
     glm::vec4 baseColorFactor;

@@ -45,6 +45,8 @@ std::vector<VkDescriptorSetLayoutBinding> GltfGlobalDescriptors::globalBindings(
         binding(7, kSampler, kFrag), // volume shadow
         binding(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kVert | kFrag), // optional per-sample scalar field
         binding(9, kSampler, kFrag), // opaque scene colour behind refractive (glass) primitives
+        binding(10, kSampler, kFrag), // extra shadow map array
+        binding(11, kUbo,     kFrag), // its projections and per-light layers
     };
 }
 
@@ -72,11 +74,11 @@ bool GltfGlobalDescriptors::create(VkDevice device, uint32_t frameCount)
         return false;
     }
 
-    // frameCount sets: 3 UBOs (GlobalUBO + BoneUBO + LightBufferGpu) + 5 combined image samplers
-    // (irradiance/prefiltered/brdfLUT/shadowMap/volumeShadow/behind) each.
+    // frameCount sets: 4 UBOs (GlobalUBO + BoneUBO + LightBufferGpu + ShadowBlock) + 7 combined image samplers
+    // (irradiance/prefiltered/brdfLUT/shadowMap/volumeShadow/behind/shadowArray) each.
     const std::vector<VkDescriptorPoolSize> sizes = {
-        {kUbo,     frameCount * 3},
-        {kSampler, frameCount * 6},
+        {kUbo,     frameCount * 4},
+        {kSampler, frameCount * 7},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, frameCount},
     };
     if (!globalPool_.create(device, sizes, frameCount)) {
@@ -153,6 +155,10 @@ void GltfGlobalDescriptors::updateFrame(VkDevice device, uint32_t frame, const F
     addBuffer(5, bufInfo[1]);
     addBuffer(6, bufInfo[2]);
     addImage(9, imgInfo[5]);
+    const VkDescriptorImageInfo arrayInfo = img(in.shadowArray);
+    const VkDescriptorBufferInfo blockInfo{in.shadowBlock.buffer, 0, in.shadowBlock.range};
+    addImage(10, arrayInfo);
+    addBuffer(11, blockInfo);
 
     vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 }

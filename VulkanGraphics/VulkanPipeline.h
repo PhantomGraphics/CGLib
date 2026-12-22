@@ -47,6 +47,9 @@ struct PipelineConfig {
     /// @brief Rasterizer line width (used when topology is LINE_LIST/STRIP). Defaults to 1.0.
     float lineWidth = 1.0f;
 
+    /// @brief Colour attachments of the subpass. 0 for a depth-only render pass.
+    uint32_t colorAttachmentCount = 1;
+
     /// @brief Enables depth testing. Defaults to true.
     bool depthTest  = true;
 

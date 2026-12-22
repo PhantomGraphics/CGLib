@@ -20,15 +20,15 @@ const VkDescriptorSetLayoutBinding* find(const std::vector<VkDescriptorSetLayout
 TEST(GltfGlobalDescriptorsTest, GlobalBindingTable)
 {
     const auto b = GltfGlobalDescriptors::globalBindings();
-    ASSERT_EQ(9u, b.size());
+    ASSERT_EQ(12u, b.size());
     for (uint32_t i = 0; i < b.size(); ++i) {
         ASSERT_NE(nullptr, find(b, i)) << "missing binding " << i;
         EXPECT_EQ(1u, find(b, i)->descriptorCount);
     }
 
-    for (uint32_t ubo : {0u, 5u, 6u})
+    for (uint32_t ubo : {0u, 5u, 6u, 11u})
         EXPECT_EQ(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, find(b, ubo)->descriptorType) << ubo;
-    for (uint32_t tex : {1u, 2u, 3u, 4u, 7u})
+    for (uint32_t tex : {1u, 2u, 3u, 4u, 7u, 9u, 10u})
         EXPECT_EQ(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, find(b, tex)->descriptorType) << tex;
 
     EXPECT_EQ(VkShaderStageFlags(VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT), find(b, 0)->stageFlags);

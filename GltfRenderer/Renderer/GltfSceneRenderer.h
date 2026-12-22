@@ -373,6 +373,8 @@ namespace Phantom::Gltf
         void createSkinnedShadowPipeline(VkRenderPass shadowRenderPass);
         // Optional tangent attribute for callers encoding GPU morph metadata alongside skinning.
         void createSkinnedShadowPipeline(VkRenderPass shadowRenderPass, bool includeTangent);
+        // depthOnly: the render pass has no colour attachment (ShadowArrayPass).
+        void createSkinnedShadowPipeline(VkRenderPass shadowRenderPass, bool includeTangent, bool depthOnly);
         bool hasSkinnedShadowPipeline() const { return skinnedShadowPipeline_.getPipeline() != VK_NULL_HANDLE; }
         void renderSkinnedShadowCasters(VkCommandBuffer cmd, const glm::mat4& lightVP, uint32_t frameIndex);
 
@@ -407,6 +409,11 @@ namespace Phantom::Gltf
         // pass the same lightVP used for renderShadowCasters().
         void setShadowMap(VkImageView shadowView, VkSampler shadowSampler, const glm::mat4& lightVP);
         void clearShadowMap(); // disables shadowing, reverts to the fallback "always lit" texture
+        // setShadowMap() plus the extra shadow maps (binding 10, a 2D array) and their description (binding 11), all owned
+        // by the host and written together, so a re-created array never leaves a stale view behind. Without this call
+        // slots 10/11 hold empty fallbacks.
+        void setShadowMaps(VkImageView shadowView, VkSampler sampler, const glm::mat4& lightVP,
+                           VkImageView arrayView, VkBuffer block, VkDeviceSize blockSize);
 
         // Update only the light view-projection the main PBR pass samples the shadow
         // map with (no descriptor write, unlike setShadowMap()). For callers that
@@ -561,6 +568,10 @@ namespace Phantom::Gltf
         Phantom::VKG::VulkanPipeline pickPipelineDoubleSided_; // double-sided materials (no culling)
         VkImageView shadowView_     = VK_NULL_HANDLE;
         VkSampler   shadowSampler_  = VK_NULL_HANDLE;
+        VkImageView  shadowArrayView_    = VK_NULL_HANDLE; // see setShadowMaps()
+        VkBuffer     shadowBlock_        = VK_NULL_HANDLE;
+        VkDeviceSize shadowBlockSize_    = 0;
+        Phantom::VKG::VulkanBuffer emptyShadowBlock_;     // zeroed fallback: no light has an extra map
         glm::mat4   shadowVP_       = glm::mat4(1.f);
         int         shadowEnabled_  = 0;
         float       shadowBias_     = 0.0025f;

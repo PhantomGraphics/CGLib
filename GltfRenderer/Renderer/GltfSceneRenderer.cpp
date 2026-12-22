@@ -131,6 +131,13 @@ void GltfSceneRenderer::updateGlobalDescriptorSets(VkDevice device) {
         in.volumeShadow = { hasVolumeShadow ? volumeShadowSampler_ : fallbackSampler_.get(),
                             hasVolumeShadow ? volumeShadowView_    : zeroArrayView_,
                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        const bool hasShadowArray = shadowArrayView_ != VK_NULL_HANDLE;
+        in.shadowArray = { hasShadowArray ? shadowSampler_ : fallbackSampler_.get(),
+                           hasShadowArray ? shadowArrayView_    : zeroArrayView_,
+                           hasShadowArray ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                          : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        in.shadowBlock = hasShadowArray ? GltfGlobalDescriptors::BufferBinding{ shadowBlock_, shadowBlockSize_ }
+                                        : GltfGlobalDescriptors::BufferBinding{ emptyShadowBlock_.get(), sizeof(ShadowBlockGpu) };
         descriptors_.updateFrame(device, static_cast<uint32_t>(f), in);
     }
 }
@@ -259,6 +266,10 @@ void GltfSceneRenderer::onInit(Phantom::VKG::VulkanContext& ctx, const Phantom::
     }
 
 
+    emptyShadowBlock_.createMapped(ctx, sizeof(ShadowBlockGpu), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    const ShadowBlockGpu noShadows{};
+    emptyShadowBlock_.write(&noShadows, sizeof(noShadows));
+
     // Shared fallback resources
     GltfGpuMaterial::createFallback(ctx, pool, fallbackImage_, fallbackMemory_, fallbackView_);
     fallbackSampler_.create(device);
@@ -381,6 +392,11 @@ void GltfSceneRenderer::createSkinnedShadowPipeline(VkRenderPass shadowRenderPas
 
 void GltfSceneRenderer::createSkinnedShadowPipeline(VkRenderPass shadowRenderPass, bool includeTangent)
 {
+    createSkinnedShadowPipeline(shadowRenderPass, includeTangent, false);
+}
+
+void GltfSceneRenderer::createSkinnedShadowPipeline(VkRenderPass shadowRenderPass, bool includeTangent, bool depthOnly)
+{
     if (!ctx_ || shaders_.skinnedShadowVertSpv.empty() || shaders_.shadowFragSpv.empty())
         return;
     skinnedShadowPipeline_.destroy(ctx_->getDevice());
@@ -404,6 +420,7 @@ void GltfSceneRenderer::createSkinnedShadowPipeline(VkRenderPass shadowRenderPas
     cfg.blendEnable = false;
     cfg.pushConstantRanges = { VkPushConstantRange{
         VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4) * 2 } };
+    if (depthOnly) cfg.colorAttachmentCount = 0;
     skinnedShadowPipeline_.create(*ctx_, shadowRenderPass, cfg);
 }
 
@@ -533,6 +550,15 @@ void GltfSceneRenderer::setShadowMap(VkImageView shadowView, VkSampler shadowSam
     shadowVP_      = lightVP;
     shadowEnabled_ = 1;
     if (ctx_) updateGlobalDescriptorSets(ctx_->getDevice());
+}
+
+void GltfSceneRenderer::setShadowMaps(VkImageView shadowView, VkSampler sampler, const glm::mat4& lightVP,
+                                      VkImageView arrayView, VkBuffer block, VkDeviceSize blockSize)
+{
+    shadowArrayView_ = arrayView;
+    shadowBlock_     = block;
+    shadowBlockSize_ = blockSize;
+    setShadowMap(shadowView, sampler, lightVP); // writes the descriptors
 }
 
 void GltfSceneRenderer::setVolumeShadowMap(VkImageView arrayView, VkSampler sampler)
@@ -1292,6 +1318,7 @@ void GltfSceneRenderer::onCleanup(VkDevice device) {
         scalarBuffers_[f].destroy(device);
         lightUbos_[f].destroy(device);
     }
+    emptyShadowBlock_.destroy(device);
 
     auxiliaryPool_.destroy(device);
     for(auto& entry:auxiliaryViews_)if(entry)entry->uniform.destroy(device);
@@ -1305,8 +1332,8 @@ bool GltfSceneRenderer::prepareAuxiliaryView(uint32_t slot,const glm::mat4& view
     if(!ready_ || !ctx_ || slot>=MaxAuxiliaryViews)return false;
     auto device=ctx_->getDevice();
     if(!auxiliaryPool_.isValid() && !auxiliaryPool_.create(device,
-        {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,3 * MaxAuxiliaryViews},
-         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,5 * MaxAuxiliaryViews},
+        {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,4 * MaxAuxiliaryViews},
+         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,7 * MaxAuxiliaryViews},
          {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,MaxAuxiliaryViews}},MaxAuxiliaryViews))return false;
     if(auxiliaryViews_.size()<=slot)auxiliaryViews_.resize(slot+1);
     auto& entry=auxiliaryViews_[slot];
@@ -1329,13 +1356,13 @@ bool GltfSceneRenderer::prepareAuxiliaryView(uint32_t slot,const glm::mat4& view
 void GltfSceneRenderer::refreshAuxiliaryViews() {
     if(!ctx_)return;
     for(auto& entry:auxiliaryViews_)if(entry) {
-        VkCopyDescriptorSet copies[9]{};
-        for(uint32_t binding=1;binding<=9;++binding) {
+        VkCopyDescriptorSet copies[11]{};
+        for(uint32_t binding=1;binding<=11;++binding) {
             auto& copy=copies[binding-1];copy.sType=VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET;
             copy.srcSet=*descriptors_.globalSet(0);copy.srcBinding=binding;
             copy.dstSet=entry->set;copy.dstBinding=binding;copy.descriptorCount=1;
         }
-        vkUpdateDescriptorSets(ctx_->getDevice(),0,nullptr,9,copies);
+        vkUpdateDescriptorSets(ctx_->getDevice(),0,nullptr,11,copies);
     }
 }
 void GltfSceneRenderer::renderAuxiliaryInstances(VkCommandBuffer cmd,uint32_t slot,const std::vector<glm::mat4>& matrices) {

@@ -329,6 +329,7 @@ function(phantom_add_gltfrenderer_core)
         ${_gltfr_root}/Renderer/GltfGpuMaterial.cpp
         ${_gltfr_root}/Renderer/GltfSceneRenderer.cpp
         ${_gltfr_root}/Renderer/ShadowMapPass.cpp
+        ${_gltfr_root}/Renderer/ShadowArrayPass.cpp
         ${_gltfr_root}/Renderer/LightManager.cpp
         ${_gltfr_root}/Renderer/GltfLightShadowState.cpp
         ${_gltfr_root}/Renderer/GltfObjectAnimation.cpp
