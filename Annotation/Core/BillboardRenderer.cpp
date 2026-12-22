@@ -56,6 +56,10 @@ bool BillboardRenderer::prepareFrame(uint32_t frame,const Camera& camera,std::sp
         for(int k:corners) {
             const Math::Vector2df q(k==1 || k==2?1.f:0.f,k>=2?1.f:0.f);
             Math::Vector2df offset=(q-b.anchor)*b.size;
+            if(b.rotation!=0) { // offsets are x right, y down, so a positive angle turns clockwise
+                const float c=std::cos(b.rotation),s=std::sin(b.rotation);
+                offset={c*offset.x-s*offset.y,s*offset.x+c*offset.y};
+            }
             Math::Vector4df clip;
             if(b.screen) clip=Math::Vector4df((b.position.x+offset.x)/camera.viewport.x*2-1,(b.position.y+offset.y)/camera.viewport.y*2-1,0,1);
             else if(b.sizeMode==SizeMode::Pixels) {clip=center; clip.x+=offset.x/camera.viewport.x*2*clip.w; clip.y+=offset.y/camera.viewport.y*2*clip.w;}

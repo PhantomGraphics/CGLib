@@ -19,6 +19,7 @@ struct Billboard {
     Facing facing=Facing::Camera; SizeMode sizeMode=SizeMode::World;
     bool depthTest=true,additive=false,screen=false;
     int layer=0;
+    float rotation=0; // radians about the anchor, clockwise as seen on screen
 };
 struct Camera { Math::Matrix4df view{1},projection{1}; Math::Vector2df viewport{1}; };
 class BillboardRenderer {

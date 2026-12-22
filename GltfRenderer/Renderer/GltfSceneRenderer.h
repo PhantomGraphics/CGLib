@@ -80,6 +80,16 @@ namespace Phantom::Gltf
         // PLAN_physicsview_gltf_rendering.md Phase 3).
         void setDynamic(bool v) { dynamic_ = v; }
 
+        // Use image based lighting that the caller computed (GltfIBLPrecomputer) instead of computing a private copy on every
+        // setEnvironment(). A host that draws many renderers against one environment pays the precompute (~0.15 s on an integrated
+        // GPU) once. The caller owns *shared and keeps it alive as long as this renderer; after changing it, call setEnvironment()
+        // again so the descriptor sets are rewritten. nullptr (default) keeps the private copy. Call before onInit()/setEnvironment().
+        void setSharedIBL(const GltfIBLPrecomputer::Result* shared) { sharedIbl_ = shared; }
+
+        // Distance fog for shaders that read it (LightBufferGpu::fog): linear colour, extinction per world unit at height 0
+        // (0 = off, the default) and how fast it thins with height. Takes effect at the next setPunctualLights().
+        void setFog(const glm::vec3& color, float density, float heightFalloff) { fog_ = glm::vec4(color, density); fogHeightFalloff_ = heightFalloff; }
+
         // Face-culling mode of the main PBR pipeline. Defaults to VK_CULL_MODE_BACK_BIT
         // (unchanged for every existing caller). PhysicsView's soft bodies keep the default
         // and instead double-wind + view-flip the normal in the fragment shader; this hook
@@ -504,6 +514,9 @@ namespace Phantom::Gltf
         // prefiltered (a flat approximation) and a white 2D fallback for the BRDF LUT when it is.
         GltfIBLPrecomputer         iblPrecomputer_;
         GltfIBLPrecomputer::Result iblResult_;
+        const GltfIBLPrecomputer::Result* sharedIbl_ = nullptr; // see setSharedIBL()
+        glm::vec4 fog_{ 0.f };          // see setFog()
+        float fogHeightFalloff_ = 0.f;
 
         void recomputeIBL();
 

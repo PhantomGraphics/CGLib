@@ -60,6 +60,8 @@ LightManager::LightBufferGpu LightManager::buildGpuBuffer() const
     std::memcpy(&ambientBits, &ambient_, sizeof(int));
     buf.countPad = glm::ivec4(n, ambientSet_ ? 1 : 0, ambientSet_ ? ambientBits : 0, unlit_ ? 1 : 0);
     buf.extras = glm::vec4(depthNear_, depthFar_, studioShading_ ? 1.f : 0.f, refractionActive_ ? 1.f : 0.f);
+    buf.fog = fog_;
+    buf.fogParams = glm::vec4(fogHeightFalloff_, 0.f, 0.f, 0.f);
     return buf;
 }
 

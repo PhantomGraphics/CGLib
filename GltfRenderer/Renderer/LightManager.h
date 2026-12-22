@@ -28,9 +28,13 @@ public:
         LightGpu   lights[kMaxLights];
         glm::ivec4 countPad; // x = active light count, y = 1 when z holds an ambient factor (float bits), w = 1: no lights means unlit
         glm::vec4  extras;   // x = depth display near, y = far (<= 0: smooth falloff), z/w unused
+        // Distance fog, appended so shaders that declare the block without it keep working. rgb = linear colour, a = extinction
+        // per world unit at height 0 (0 = off).
+        glm::vec4  fog;
+        glm::vec4  fogParams; // x = how fast the fog thins with height (per world unit, 0 = uniform)
     };
     static_assert(sizeof(LightGpu) == 64, "LightGpu layout changed -- keep in sync with any consuming shader");
-    static_assert(sizeof(LightBufferGpu) == kMaxLights * 64 + 32, "LightBufferGpu layout changed");
+    static_assert(sizeof(LightBufferGpu) == kMaxLights * 64 + 64, "LightBufferGpu layout changed");
 
     // Returns the new light's id, or -1 if already at kMaxLights capacity.
     int  addLight(const LightEntry& entry);
@@ -53,6 +57,8 @@ public:
     // extras.w: 1 while the glass pass runs, i.e. binding 9 holds the opaque scene colour; otherwise refractive materials shade as plain surfaces.
     void setRefractionActive(bool on) { refractionActive_ = on; }
 
+    void setFog(const glm::vec3& color, float density, float heightFalloff) { fog_ = glm::vec4(color, density); fogHeightFalloff_ = heightFalloff; }
+
     LightBufferGpu buildGpuBuffer() const;
 
     // Writes buildGpuBuffer() into a mapped UBO (created via
@@ -69,6 +75,8 @@ private:
     float depthNear_ = 0.f, depthFar_ = 0.f;
     bool studioShading_ = false;
     bool refractionActive_ = false;
+    glm::vec4 fog_{ 0.f };
+    float fogHeightFalloff_ = 0.f;
 };
 
 } // namespace Phantom::Gltf

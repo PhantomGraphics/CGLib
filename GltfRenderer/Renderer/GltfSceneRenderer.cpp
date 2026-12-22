@@ -95,13 +95,14 @@ void GltfSceneRenderer::updateGlobalDescriptorSets(VkDevice device) {
     // and a white 2D fallback for the BRDF LUT, exactly as before real IBL existed.
     VkImageView cubeView = (envView_ != VK_NULL_HANDLE) ? envView_ : fallbackCubeView_;
     VkSampler   cubeSamp = (envSampler_ != VK_NULL_HANDLE) ? envSampler_ : fallbackSampler_.get();
-    const bool  hasIBL   = iblResult_.isValid();
-    VkImageView irrView  = hasIBL ? iblResult_.irradianceView    : cubeView;
-    VkSampler   irrSamp  = hasIBL ? iblResult_.irradianceSampler : cubeSamp;
-    VkImageView preView  = hasIBL ? iblResult_.prefilterView     : cubeView;
-    VkSampler   preSamp  = hasIBL ? iblResult_.prefilterSampler  : cubeSamp;
-    VkImageView lutView  = hasIBL ? iblResult_.brdfLUTView       : fallbackView_;
-    VkSampler   lutSamp  = hasIBL ? iblResult_.brdfLUTSampler    : fallbackSampler_.get();
+    const GltfIBLPrecomputer::Result& ibl = sharedIbl_ ? *sharedIbl_ : iblResult_;
+    const bool  hasIBL   = ibl.isValid();
+    VkImageView irrView  = hasIBL ? ibl.irradianceView    : cubeView;
+    VkSampler   irrSamp  = hasIBL ? ibl.irradianceSampler : cubeSamp;
+    VkImageView preView  = hasIBL ? ibl.prefilterView     : cubeView;
+    VkSampler   preSamp  = hasIBL ? ibl.prefilterSampler  : cubeSamp;
+    VkImageView lutView  = hasIBL ? ibl.brdfLUTView       : fallbackView_;
+    VkSampler   lutSamp  = hasIBL ? ibl.brdfLUTSampler    : fallbackSampler_.get();
 
     // binding 4: shadowMap (fallback white 2D -- samples as depth=1.0 "far", i.e. never occluded).
     // The real shadow depth view sits in DEPTH_STENCIL_READ_ONLY_OPTIMAL (see VulkanOffscreen's
@@ -696,6 +697,7 @@ void GltfSceneRenderer::setEnvironment(VkImageView envView, VkSampler envSampler
 void GltfSceneRenderer::recomputeIBL()
 {
     if (!ctx_) return; // deferred: onInit() calls this again once ctx_/pool_ exist
+    if (sharedIbl_) return; // the owner of the shared result computes it
 
     if (iblResult_.isValid())
         iblPrecomputer_.destroy(ctx_->getDevice(), iblResult_);
@@ -720,6 +722,7 @@ void GltfSceneRenderer::setPunctualLights(std::vector<LightEntry> lights, float 
     lightManager_.setUnlit(unlit);
     lightManager_.setDepthRange(depthNear, depthFar);
     lightManager_.setStudioShading(studioShading);
+    lightManager_.setFog(glm::vec3(fog_), fog_.w, fogHeightFalloff_);
     for (const auto& l : lights) {
         if (lightManager_.addLight(l) < 0) {
             std::fprintf(stderr, "[GltfSceneRenderer] setPunctualLights: dropping light(s) beyond "
