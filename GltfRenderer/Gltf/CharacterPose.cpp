@@ -4,6 +4,7 @@
 
 #include "GltfAccessorView.h"
 #include "GltfAnimationEvaluator.h"
+#include "../../Animation/Core/ChainIK.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -101,6 +102,80 @@ void mixGlobals(const GltfDocument& doc, const std::vector<glm::mat4>& a, const 
 	for (int root : doc.scenes[scene].nodes) propagate(doc, root, glm::mat4(1.f), locals, out);
 }
 
+glm::vec3 toVec(const std::array<float, 3>& v) { return { v[0], v[1], v[2] }; }
+
+glm::quat rotationOf(const glm::mat4& m) {
+	glm::mat3 r(m);
+	for (int c = 0; c < 3; ++c) {
+		const float l = glm::length(r[c]);
+		if (l > 1e-12f) r[c] /= l;
+	}
+	return glm::normalize(glm::quat_cast(r));
+}
+
+// Solves the constraints active at `framePosition` on top of the posed globals, parents' chains first. A constraint that does
+// not describe a connected chain of this document is ignored (the callers validate).
+void applyConstraints(const GltfDocument& doc, const CharacterAnimation& anim, double framePosition,
+                      std::vector<glm::mat4>& globals) {
+	const int n = static_cast<int>(doc.nodes.size());
+	std::vector<int> parent(n, -1);
+	for (int i = 0; i < n; ++i)
+		for (int child : doc.nodes[i].children)
+			if (child >= 0 && child < n) parent[child] = i;
+	auto depth = [&](int node) { int d = 0; while (parent[node] >= 0 && d < n) { node = parent[node]; ++d; } return d; };
+
+	std::vector<std::pair<int, const Animation::IkConstraint*>> active;
+	for (const auto& c : anim.constraints) {
+		if (c.weightAt(framePosition) <= 0.0 || c.chain.empty()) continue;
+		bool connected = true;
+		for (size_t i = 0; i < c.chain.size(); ++i)
+			connected = connected && c.chain[i] >= 0 && c.chain[i] < n && (i == 0 || parent[c.chain[i]] == c.chain[i - 1]);
+		if (connected) active.emplace_back(depth(c.chain[0]), &c);
+	}
+	if (active.empty()) return;
+	std::stable_sort(active.begin(), active.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
+	int scene = doc.defaultScene;
+	if (scene < 0 || scene >= static_cast<int>(doc.scenes.size())) scene = 0;
+	if (doc.scenes.empty()) return;
+
+	const std::vector<glm::mat4> bind = GltfAnimationEvaluator::evaluateNodeGlobalTransforms(doc, -1, 0.f);
+	std::vector<glm::mat4> locals(n, glm::mat4(1.f));
+	for (int i = 0; i < n; ++i) locals[i] = parent[i] < 0 ? globals[i] : glm::inverse(globals[parent[i]]) * globals[i];
+
+	for (const auto& [unused, c] : active) {
+		const int at = std::min(static_cast<int>(framePosition) - c->firstFrame, static_cast<int>(c->targets.size()) - 1);
+		const int next = std::min(at + 1, static_cast<int>(c->targets.size()) - 1);
+		const float f = static_cast<float>(framePosition - (c->firstFrame + at));
+
+		Animation::ChainIKRequest request;
+		const int above = parent[c->chain[0]];
+		if (above >= 0) request.parentGlobal = globals[above];
+		request.tip = toVec(c->tip);
+		request.target = glm::mix(toVec(c->targets[at]), toVec(c->targets[next]), f);
+		request.hasPole = c->poles.size() == c->targets.size();
+		if (request.hasPole) request.pole = glm::mix(toVec(c->poles[at]), toVec(c->poles[next]), f);
+		request.weight = static_cast<float>(c->weightAt(framePosition));
+
+		std::vector<glm::mat4> chain;
+		for (int node : c->chain) {
+			chain.push_back(locals[node]);
+			request.restRotation.push_back(rotationOf(parent[node] < 0 ? bind[node] : glm::inverse(bind[parent[node]]) * bind[node]));
+		}
+		if (!c->limits.empty()) request.limits.resize(c->chain.size());
+		for (const auto& l : c->limits)
+			if (l.link >= 0 && l.link < static_cast<int>(request.limits.size()))
+				request.limits[l.link] = { true, toVec(l.minRad), toVec(l.maxRad) };
+
+		const bool keep = c->keepTipNode >= 0 && c->keepTipNode < n && parent[c->keepTipNode] == c->chain.back();
+		glm::mat4 tipNode = keep ? locals[c->keepTipNode] : glm::mat4(1.f);
+		Animation::ChainIK::solve(request, chain, keep ? &tipNode : nullptr);
+		for (size_t i = 0; i < c->chain.size(); ++i) locals[c->chain[i]] = chain[i];
+		if (keep) locals[c->keepTipNode] = tipNode;
+		for (int root : doc.scenes[scene].nodes) propagate(doc, root, glm::mat4(1.f), locals, globals);
+	}
+}
+
 double blendClipTime(const CharacterPoseSource& src, double framePosition, double fps) {
 	const auto& b = authoredOf(src).blend;
 	if (!src.doc || b.clip < 0 || b.clip >= static_cast<int>(src.doc->animations.size())) return 0.0;
@@ -134,6 +209,7 @@ std::vector<glm::mat4> evaluateCharacterNodeGlobals(const CharacterPoseSource& s
 		else { std::vector<glm::mat4> mixed; mixGlobals(doc, globals, other, static_cast<float>(blendW), mixed); globals = std::move(mixed); }
 	}
 	if (!authored.bones.empty() || blendW > 0.0) applyBoneDeltas(doc, authored, framePosition, globals);
+	if (!authored.constraints.empty()) applyConstraints(doc, authored, framePosition, globals);
 	return globals;
 }
 
@@ -147,7 +223,7 @@ std::vector<glm::mat4> evaluateCharacterSkin(const CharacterPoseSource& src, int
 	const float clipTime = static_cast<float>(characterClipTime(src, framePosition, fps));
 	// An unauthored character takes the evaluator's own path, so its output is bit-identical to the plain evaluator.
 	const double blendW = authored.blend.weightAt(framePosition);
-	if (authored.bones.empty() && blendW <= 0.0)
+	if (authored.bones.empty() && authored.constraints.empty() && blendW <= 0.0)
 		return GltfAnimationEvaluator::evaluateSkin(doc, src.activeAnimation, skinIndex, clipTime);
 
 	const std::vector<glm::mat4> globals = evaluateCharacterNodeGlobals(src, framePosition, fps);

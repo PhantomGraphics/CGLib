@@ -298,3 +298,106 @@ TEST(CharacterPose, MorphPoseFollowsNodeOrderNotTheFlatMorphNumbering) {
     EXPECT_TRUE(evaluateCharacterMorphPose(CharacterPoseSource{}, 0.0, 30.0).empty());
     EXPECT_TRUE(evaluateCharacterNodeGlobals(CharacterPoseSource{}, 0.0, 30.0).empty());
 }
+
+namespace {
+
+// Hip (node 0, at y = 2) -> Knee (1) -> Ankle (2), one unit each, straight down; a Foot (3) hangs off the ankle.
+std::shared_ptr<GltfDocument> legDoc() {
+    auto doc = std::make_shared<GltfDocument>();
+    doc->nodes.resize(4);
+    for (int i = 0; i < 3; ++i) doc->nodes[i].children = { i + 1 };
+    doc->nodes[0].translation = { 0.f, 2.f, 0.f };
+    for (int i = 1; i < 4; ++i) doc->nodes[i].translation = { 0.f, -1.f, 0.f };
+    doc->nodes[3].translation = { 0.f, 0.f, 0.f };
+    doc->nodes[2].translation = { 0.f, -1.f, 0.f };
+    GltfScene scene;
+    scene.nodes = { 0 };
+    doc->scenes.push_back(scene);
+    return doc;
+}
+
+// The ankle (the tail of the knee bone) held at `at` over [first, last].
+IkConstraint plant(glm::vec3 at, int first, int last) {
+    IkConstraint c;
+    c.chain = { 0, 1 };
+    c.tip = { 0.f, -1.f, 0.f };
+    c.firstFrame = first;
+    c.targets.assign(static_cast<size_t>(last - first + 1), { at.x, at.y, at.z });
+    c.poles.assign(c.targets.size(), { 0.f, 1.f, 5.f });
+    c.keepTipNode = 2;
+    return c;
+}
+
+// The hip slides forward over the first 10 frames.
+BoneTrack walkingHip() {
+    BoneTrack hip = bone(0, "Hip");
+    hip.tracks.channels[0] = { TrackKey{ 0, { 0.f, -0.2f, 0.f } }, TrackKey{ 10, { 0.f, -0.2f, 0.8f } } };
+    return hip;
+}
+
+} // namespace
+
+TEST(CharacterPose, AConstraintHoldsTheAnkleWhileTheHipMoves) {
+    const auto doc = legDoc();
+    CharacterAnimation authored;
+    authored.bones = { walkingHip() };
+    authored.constraints = { plant({ 0.f, 0.f, 0.3f }, 0, 10) };
+    CharacterPoseSource src;
+    src.doc = doc.get();
+    src.authored = &authored;
+
+    for (double f = 0.0; f <= 10.0; f += 0.5) {
+        const auto g = evaluateCharacterNodeGlobals(src, f, 30.0);
+        const glm::vec3 ankle(g[2][3]);
+        EXPECT_NEAR(ankle.x, 0.f, 1e-4f) << f;
+        EXPECT_NEAR(ankle.y, 0.f, 1e-4f) << f;
+        EXPECT_NEAR(ankle.z, 0.3f, 1e-4f) << f;
+        EXPECT_GT(g[1][3].z, g[0][3].z - 0.5f) << "the knee bends toward the pole";
+        EXPECT_NEAR(glm::distance(glm::vec3(g[0][3]), glm::vec3(g[1][3])), 1.f, 1e-4f);
+        EXPECT_NEAR(glm::distance(glm::vec3(g[1][3]), ankle), 1.f, 1e-4f);
+        // The foot keeps the orientation of the unconstrained pose (no rotation there).
+        EXPECT_NEAR(g[2][0][0], 1.f, 1e-4f) << f;
+        EXPECT_NEAR(g[2][1][1], 1.f, 1e-4f) << f;
+    }
+}
+
+TEST(CharacterPose, OutsideItsRangeAConstraintChangesNothingAndBlendRampsInside) {
+    const auto doc = legDoc();
+    CharacterAnimation authored;
+    authored.bones = { walkingHip() };
+    CharacterPoseSource src;
+    src.doc = doc.get();
+    src.authored = &authored;
+    const auto free11 = evaluateCharacterNodeGlobals(src, 11.0, 30.0);
+    const auto free2 = evaluateCharacterNodeGlobals(src, 2.0, 30.0);
+
+    IkConstraint c = plant({ 0.f, 0.f, 0.3f }, 2, 10);
+    c.blend = 2;
+    authored.constraints = { c };
+    EXPECT_EQ(free11, evaluateCharacterNodeGlobals(src, 11.0, 30.0));
+    const auto partial = evaluateCharacterNodeGlobals(src, 2.0, 30.0);
+    const auto full = evaluateCharacterNodeGlobals(src, 4.0, 30.0);
+    const float error = glm::distance(glm::vec3(partial[2][3]), glm::vec3(0.f, 0.f, 0.3f));
+    EXPECT_GT(error, 1e-2f);
+    EXPECT_LT(error, glm::distance(glm::vec3(free2[2][3]), glm::vec3(0.f, 0.f, 0.3f)));
+    EXPECT_NEAR(glm::distance(glm::vec3(full[2][3]), glm::vec3(0.f, 0.f, 0.3f)), 0.f, 1e-4f);
+}
+
+TEST(CharacterPose, AnUnreachableOrLimitedConstraintStaysFinite) {
+    const auto doc = legDoc();
+    CharacterAnimation authored;
+    authored.constraints = { plant({ 0.f, -5.f, 0.f }, 0, 0) };
+    CharacterPoseSource src;
+    src.doc = doc.get();
+    src.authored = &authored;
+    auto g = evaluateCharacterNodeGlobals(src, 0.0, 30.0);
+    EXPECT_NEAR(g[2][3].y, 0.f, 1e-3f) << "the leg stretches straight down";
+
+    // A knee that may only bend backward by rotating about +x, with a reachable target.
+    IkConstraint c = plant({ 0.f, 0.5f, 0.f }, 0, 0);
+    c.limits = { { 1, { 0.f, -0.05f, -0.05f }, { 2.4f, 0.05f, 0.05f } } };
+    authored.constraints = { c };
+    g = evaluateCharacterNodeGlobals(src, 0.0, 30.0);
+    EXPECT_NEAR(glm::distance(glm::vec3(g[2][3]), glm::vec3(0.f, 0.5f, 0.f)), 0.f, 2e-2f);
+    EXPECT_GT(g[1][3].z, 0.f);
+}

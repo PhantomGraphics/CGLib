@@ -387,6 +387,7 @@ function(phantom_add_animation_core)
         ${CGLIB_ROOT}/Animation/Core/AuthoredRig.cpp
         ${CGLIB_ROOT}/Animation/Core/Animator.cpp
         ${CGLIB_ROOT}/Animation/Core/BVHConverter.cpp
+        ${CGLIB_ROOT}/Animation/Core/ChainIK.cpp
         ${CGLIB_ROOT}/Animation/Core/IKSolver.cpp
         ${CGLIB_ROOT}/Animation/Core/MorphAnimator.cpp
         ${CGLIB_ROOT}/Animation/Core/PMXConverter.cpp

@@ -143,12 +143,39 @@ namespace Phantom::Animation {
 		}
 	};
 
+	// An IK constraint held over a frame range (a planted foot): every evaluated frame inside it is solved again from that
+	// frame's pose, so editing keys or timing does not move the held point. Positions are in document space.
+	struct IkConstraint {
+		std::vector<int> chain;                       // node indices, root first, each the child of the one before
+		std::array<float, 3> tip{ 0.f, 0.f, 0.f };    // effector in the last node's local space
+		int firstFrame = 0;                           // frame of targets[0]; the range ends at the last target
+		std::vector<std::array<float, 3>> targets;    // one per frame, linear between frames
+		std::vector<std::array<float, 3>> poles;      // empty, or one per target
+		int blend = 0;                                // frames inside each end over which the weight ramps
+		int keepTipNode = -1;                         // a child of the last node whose orientation the solve keeps
+		struct Limit {
+			int link = 0;                             // position in `chain`
+			std::array<float, 3> minRad{ 0.f, 0.f, 0.f };
+			std::array<float, 3> maxRad{ 0.f, 0.f, 0.f };
+		};
+		std::vector<Limit> limits;
+
+		int lastFrame() const { return firstFrame + static_cast<int>(targets.size()) - 1; }
+		double weightAt(double frame) const {
+			if (targets.empty() || frame < firstFrame || frame > lastFrame()) return 0.0;
+			const double edge = (frame - firstFrame < lastFrame() - frame ? frame - firstFrame : lastFrame() - frame) + 1.0;
+			const double w = edge / (blend + 1.0);
+			return w > 1.0 ? 1.0 : w;
+		}
+	};
+
 	struct CharacterAnimation {
 		ClipPlacement clip;
 		ClipBlend blend;
 		std::vector<BoneTrack> bones;
 		std::map<int, AnimTracks> morphs;   // flat morph index -> weight track (stored in the Translation channel, value[0])
-		bool authored() const { return !clip.isDefault() || blend.active() || !bones.empty() || !morphs.empty(); }
+		std::vector<IkConstraint> constraints;
+		bool authored() const { return !clip.isDefault() || blend.active() || !bones.empty() || !morphs.empty() || !constraints.empty(); }
 	};
 
 	// Which track set of an object an edit addresses: the object itself, one bone (glTF node) or one morph target.
