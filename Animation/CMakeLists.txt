@@ -44,6 +44,7 @@ if(PHANTOM_GTEST_FOUND)
             ${ANIMATION_ROOT}/AnimationTest/SkinningCpuTest.cpp
             ${ANIMATION_ROOT}/AnimationTest/AuthoredRigTest.cpp
             ${ANIMATION_ROOT}/AnimationTest/RigMirrorTest.cpp
+            ${ANIMATION_ROOT}/AnimationTest/HumanBodyTest.cpp
             ${ANIMATION_ROOT}/AnimationTest/RigIKTest.cpp
             ${ANIMATION_ROOT}/AnimationTest/RigSkinningTest.cpp
             ${ANIMATION_ROOT}/AnimationTest/RigPickTest.cpp
