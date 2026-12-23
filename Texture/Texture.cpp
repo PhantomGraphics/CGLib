@@ -38,7 +38,7 @@ const std::vector<NodeInfo>& catalog() {
         {NodeType::Mandelbrot,"mandelbrot",0},{NodeType::Julia,"julia",0},
         {NodeType::HeightOutput,"height_output",1},{NodeType::OcclusionOutput,"occlusion_output",1},
         {NodeType::RoughnessOutput,"roughness_output",1},{NodeType::MetallicOutput,"metallic_output",1},
-        {NodeType::Stripe,"stripe",0},{NodeType::Sun,"sun",1}};
+        {NodeType::Stripe,"stripe",0},{NodeType::Sun,"sun",1},{NodeType::Stars,"stars",1}};
     return items;
 }
 static const NodeInfo* info(NodeType type) {
@@ -59,7 +59,7 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 6 || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
+    if (r.formatVersion < 1 || r.formatVersion > 7 || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
     if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
         return fail(d,"Legacy resolution must be square: 512, 1024, 2048 or 4096");
     if (!r.resolution || r.resolution > 4096 || r.imageHeight() > 4096)
@@ -91,6 +91,15 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
             if (!std::isfinite(s.longitude) || std::abs(s.longitude)>3600 || !std::isfinite(s.latitude) || std::abs(s.latitude)>90 ||
                 !(s.radius>0 && s.radius<=90) || !(s.glow>=0 && s.radius+s.glow<=180) || !validHdrChannel(s.intensity))
                 return fail(d,"Invalid sun longitude, latitude, radius, glow or intensity");
+        }
+        if (node.type == NodeType::Stars) {
+            const auto& s=node.stars;
+            if (r.formatVersion < 7) return fail(d,"Stars require recipe version 7");
+            if (s.count>200000 || !(s.radius>0 && s.radius<=5) || !validHdrChannel(s.intensity) || !(s.falloff>=0 && s.falloff<=4) ||
+                !(s.color>=0 && s.color<=1) || !(s.bandFraction>=0 && s.bandFraction<=1) || !validHdrChannel(s.bandGlow) ||
+                !(s.bandWidth>0 && s.bandWidth<=90) || !std::isfinite(s.bandLongitude) || std::abs(s.bandLongitude)>3600 ||
+                !std::isfinite(s.bandLatitude) || std::abs(s.bandLatitude)>90)
+                return fail(d,"Invalid star field settings");
         }
         if (node.type != NodeType::Paint && !node.strokes.empty()) return fail(d,"Strokes require a paint node");
         if (procedural(node.type) && r.formatVersion<3) return fail(d,"Procedural nodes require recipe version 3");
@@ -244,6 +253,109 @@ static float smoothRamp(float low,float high,float value) {
     const float t=std::clamp((value-low)/(high-low),0.0f,1.0f);
     return t*t*(3-2*t);
 }
+// The starlight of one node as an image of radiance (alpha: coverage), independent of the node's input.
+static bool rasterStars(const Node& node, unsigned width, unsigned height, Image& image, std::string& d, const std::atomic_bool* cancel) {
+    const auto& s=node.stars;
+    image.width=width; image.height=height;
+    image.pixels.assign(size_t(width)*height, Color{0,0,0,0});
+    uint32_t state=hash(node.seed+0x51a75u);
+    auto random=[&] { state+=0x9e3779b9u; return (float(hash(state)>>8)+0.5f)/16777216.0f; }; // (0,1)
+    auto add=[&](Color& pixel, const std::array<float,3>& light, float coverage) {
+        for (size_t k=0;k<3;++k) pixel[k]=static_cast<float>(std::min(double(pixel[k])+double(light[k]),double(std::nextafter(rgbeLimit,0.0f))));
+        pixel[3]=std::max(pixel[3],std::min(coverage,1.0f));
+    };
+    const auto pole=direction(s.bandLongitude*(pi/180),s.bandLatitude*(pi/180));
+    // Two axes spanning the band's plane.
+    const std::array<float,3> helper=std::abs(pole[1])<0.9f ? std::array<float,3>{0,1,0} : std::array<float,3>{1,0,0};
+    auto cross=[](const std::array<float,3>& a,const std::array<float,3>& b) {
+        return std::array<float,3>{a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]};
+    };
+    auto unit=[](std::array<float,3> a) {
+        const float length=std::sqrt(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]);
+        for (auto& v:a) v/=length;
+        return a;
+    };
+    const auto axisA=unit(cross(helper,pole)), axisB=cross(pole,axisA);
+    const float bandSigma=s.bandWidth*(pi/180);
+
+    if (s.bandGlow>0) {
+        const Math::Noise::PerlinNoise clouds(node.seed+1), dust(node.seed+2);
+        auto fbm=[](const Math::Noise::PerlinNoise& noise,const std::array<float,3>& p,float frequency) {
+            float sum=0, weight=0.5f;
+            for (int octave=0;octave<5;++octave,frequency*=2.1f,weight*=0.55f)
+                sum+=weight*noise.sample3D(p[0]*frequency,p[1]*frequency,p[2]*frequency).value_or(0.0f);
+            return sum;
+        };
+        parallelBands(height,[&](unsigned begin,unsigned end) {
+            for (unsigned y=begin;y<end;++y) {
+                if (cancel && cancel->load()) return;
+                const float latitude=(0.5f-(float(y)+0.5f)/height)*pi;
+                for (unsigned x=0;x<width;++x) {
+                    const auto p=direction(((float(x)+0.5f)/width-0.5f)*(2*pi),latitude);
+                    const float off=std::asin(std::clamp(p[0]*pole[0]+p[1]*pole[1]+p[2]*pole[2],-1.0f,1.0f));
+                    if (std::abs(off)>4*bandSigma) continue;
+                    const float profile=std::exp(-0.5f*off*off/(bandSigma*bandSigma));
+                    const float cloud=std::clamp(0.55f+1.4f*fbm(clouds,p,5),0.0f,1.4f);
+                    // Dark lanes of dust run along the middle of the band.
+                    const float lane=std::exp(-2.5f*off*off/(bandSigma*bandSigma));
+                    const float dark=1-0.8f*lane*smoothRamp(-0.02f,0.22f,fbm(dust,p,8));
+                    const float light=s.bandGlow*profile*cloud*cloud*dark;
+                    add(image.pixels[size_t(y)*width+x],{node.first[0]*light,node.first[1]*light,node.first[2]*light},light);
+                }
+            }
+        });
+    }
+
+    const float sigma=s.radius*(pi/180);
+    // A star narrower than a pixel is drawn one half pixel wide and dimmer, keeping its total light.
+    const float drawn=std::max(sigma,0.5f*pi/height);
+    const float dimming=(sigma/drawn)*(sigma/drawn);
+    for (unsigned i=0;i<s.count;++i) {
+        if ((i&255)==0 && cancel && cancel->load()) return fail(d,"Evaluation cancelled");
+        std::array<float,3> star;
+        if (random()<s.bandFraction) {
+            const float around=random()*2*pi;
+            const float off=bandSigma*std::sqrt(-2*std::log(random()))*std::cos(2*pi*random());
+            for (size_t k=0;k<3;++k)
+                star[k]=(axisA[k]*std::cos(around)+axisB[k]*std::sin(around))*std::cos(off)+pole[k]*std::sin(off);
+        } else {
+            const float up=random()*2-1, around=random()*2*pi, flat=std::sqrt(std::max(0.0f,1-up*up));
+            star={flat*std::cos(around),up,flat*std::sin(around)};
+        }
+        // Brightness by rank: a few bright stars, many faint ones.
+        const float rank=1+random()*float(s.count);
+        const float peak=s.intensity*std::pow(rank,-s.falloff)*dimming;
+        // Warmth from blue-white (0) over white to orange (1).
+        const float warmth=random();
+        const std::array<float,3> tint=warmth<0.5f
+            ? std::array<float,3>{0.62f+0.76f*warmth,0.74f+0.52f*warmth,1}
+            : std::array<float,3>{1,1-0.64f*(warmth-0.5f),1-1.2f*(warmth-0.5f)};
+        std::array<float,3> light{};
+        for (size_t k=0;k<3;++k) light[k]=node.first[k]*peak*(1+(tint[k]-1)*s.color);
+
+        const float latitude=std::asin(std::clamp(star[1],-1.0f,1.0f)), longitude=std::atan2(star[2],star[0]);
+        const float reach=3.5f*drawn;
+        const int top=std::max(0,int(std::floor((0.5f-(latitude+reach)/pi)*height)));
+        const int bottom=std::min(int(height)-1,int(std::ceil((0.5f-(latitude-reach)/pi)*height)));
+        for (int y=top;y<=bottom;++y) {
+            const float rowLatitude=(0.5f-(float(y)+0.5f)/height)*pi;
+            const float flat=std::cos(rowLatitude);
+            // Rows near a pole are squeezed, so the star covers more of their longitude.
+            const float spread=reach<pi*flat ? reach/flat : pi;
+            const int left=int(std::floor((longitude-spread)/(2*pi)*width+0.5f*width));
+            const int columns=std::min(int(width),int(std::ceil(2*spread/(2*pi)*width))+1);
+            for (int n=0;n<columns;++n) {
+                const unsigned x=unsigned(((left+n)%int(width)+int(width))%int(width));
+                const auto p=direction(((float(x)+0.5f)/width-0.5f)*(2*pi),rowLatitude);
+                const float dx=p[0]-star[0], dy=p[1]-star[1], dz=p[2]-star[2];
+                const float falloff=std::exp(-0.5f*(dx*dx+dy*dy+dz*dz)/(drawn*drawn));
+                if (falloff<0.002f) continue;
+                add(image.pixels[size_t(y)*width+x],{light[0]*falloff,light[1]*falloff,light[2]*falloff},falloff*std::min(peak,1.0f));
+            }
+        }
+    }
+    return true;
+}
 static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool blueFirst, std::string& d, const std::atomic_bool* cancel,
     const std::vector<Image>* prepared=nullptr,const Region* region=nullptr,std::vector<Image>* retain=nullptr) {
     Graph g; if (!prepare(r,g,d)) return false;
@@ -254,6 +366,8 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
         generated.resize(r.nodes.size());
         for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Paint)
             if (!rasterPaint(r.nodes[n],width,height,generated[n],d,cancel)) return false;
+        for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Stars)
+            if (!rasterStars(r.nodes[n],width,height,generated[n],d,cancel)) return false;
     }
     std::vector<std::optional<Math::Noise::PerlinNoise>> noises(r.nodes.size());
     for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Perlin) noises[n].emplace(r.nodes[n].seed);
@@ -358,6 +472,14 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                 case NodeType::RoughnessOutput: case NodeType::MetallicOutput:
                     c={values[in[0]][0],values[in[0]][0],values[in[0]][0],1}; break;
                 case NodeType::Paint: c=paint[n].pixels[size_t(y)*width+x]; break;
+                case NodeType::Stars: {
+                    const auto& light=paint[n].pixels[size_t(y)*width+x];
+                    c=values[in[0]];
+                    for (size_t k=0;k<3;++k)
+                        c[k]=static_cast<float>(std::min(double(c[k])+double(light[k]),double(std::nextafter(rgbeLimit,0.0f))));
+                    c[3]=std::max(c[3],light[3]);
+                    break;
+                }
                 case NodeType::Sun: {
                     const auto& p=projections[n];
                     const float cosine=sphere[0]*p.sunDirection[0]+sphere[1]*p.sunDirection[1]+sphere[2]*p.sunDirection[2];
@@ -417,7 +539,7 @@ static bool appendOnly(const Recipe& a,const Recipe& b) {
     for (size_t i=0;i<a.nodes.size();++i) {
         const auto& x=a.nodes[i]; const auto& y=b.nodes[i];
         if (x.id!=y.id || x.type!=y.type || x.first!=y.first || x.second!=y.second || x.seed!=y.seed || x.scale!=y.scale || x.angle!=y.angle ||
-            x.mapping!=y.mapping || x.sun!=y.sun || x.noise!=y.noise || x.escape!=y.escape || x.strokes.size()>y.strokes.size()) return false;
+            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.strokes.size()>y.strokes.size()) return false;
         for (size_t k=0;k<x.strokes.size();++k) if (!sameStroke(x.strokes[k],y.strokes[k])) return false;
     }
     return true;
@@ -516,6 +638,12 @@ bool serialize(const Recipe& r, std::string& result, std::string& d) {
             const auto& s=n.sun;
             v["sun"]={{"longitude",s.longitude},{"latitude",s.latitude},{"radius",s.radius},{"glow",s.glow},{"intensity",s.intensity}};
         }
+        if (n.type==NodeType::Stars) {
+            const auto& s=n.stars;
+            v["stars"]={{"count",s.count},{"radius",s.radius},{"intensity",s.intensity},{"falloff",s.falloff},{"color",s.color},
+                {"band_fraction",s.bandFraction},{"band_glow",s.bandGlow},{"band_width",s.bandWidth},
+                {"band_longitude",s.bandLongitude},{"band_latitude",s.bandLatitude}};
+        }
         if (n.type==NodeType::Perlin) {
             const auto& s=n.noise;
             v["noise"]={{"mode",s.mode},{"octaves",s.octaves},{"lacunarity",s.lacunarity},{"gain",s.gain},
@@ -577,6 +705,12 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
                 const auto& s=v.at("sun");
                 n.sun={s.at("longitude").get<float>(),s.at("latitude").get<float>(),s.at("radius").get<float>(),
                     s.at("glow").get<float>(),s.at("intensity").get<float>()};
+            }
+            if (n.type==NodeType::Stars) {
+                const auto& s=v.at("stars");
+                n.stars={integer(s.at("count")),s.at("radius").get<float>(),s.at("intensity").get<float>(),s.at("falloff").get<float>(),
+                    s.at("color").get<float>(),s.at("band_fraction").get<float>(),s.at("band_glow").get<float>(),s.at("band_width").get<float>(),
+                    s.at("band_longitude").get<float>(),s.at("band_latitude").get<float>()};
             }
             if (n.type==NodeType::Perlin) {
                 const auto& s=v.at("noise");

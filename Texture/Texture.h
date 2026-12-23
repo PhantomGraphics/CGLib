@@ -10,11 +10,24 @@
 namespace Phantom::Texture {
 using Color = std::array<float, 4>; // Straight alpha, linear RGB.
 enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia,
-    HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe, Sun };
+    HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe, Sun, Stars };
 enum class NoiseMapping : unsigned { Plane, WrapU, Sphere };
 struct SunSettings {
     float longitude = 0, latitude = 30, radius = 0.5f, glow = 2, intensity = 20;
     bool operator==(const SunSettings&) const = default;
+};
+// A star field added to its input on the equirectangular sphere (recipe version 7). Angles are in degrees.
+struct StarSettings {
+    unsigned count = 6000;       // Stars over the whole sphere.
+    float radius = 0.05f;        // Gaussian sigma of one star. Below a pixel the star dims instead of vanishing.
+    float intensity = 2;         // Peak radiance of the brightest star.
+    float falloff = 0.65f;       // The n-th brightest star has intensity * n^-falloff.
+    float color = 0.6f;          // 0: every star has the node colour, 1: full blue-white to orange spread.
+    float bandFraction = 0.4f;   // Share of the stars gathered in the band (the Milky Way).
+    float bandGlow = 0;          // Radiance of the diffuse, clouded light of the band.
+    float bandWidth = 12;        // Gaussian sigma of the band.
+    float bandLongitude = 0, bandLatitude = 30; // Direction of the pole of the band's great circle.
+    bool operator==(const StarSettings&) const = default;
 };
 struct NoiseSettings {
     unsigned mode = 0, octaves = 5;
@@ -46,6 +59,7 @@ struct Node {
     float angle = 0; // Stripe and gradient: degrees from the positive U axis toward V.
     NoiseMapping mapping = NoiseMapping::Plane;
     SunSettings sun;
+    StarSettings stars;
     NoiseSettings noise;
     EscapeSettings escape;
     float x = 0, y = 0; // Editor placement, not evaluation coordinates.

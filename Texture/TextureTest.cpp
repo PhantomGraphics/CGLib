@@ -235,6 +235,48 @@ TEST(TexturePanorama, RoundTripsDimensionsGradientAndSun) {
     EXPECT_GT(at(0,128),24);
 }
 
+TEST(TexturePanorama, StarFieldAddsRoundStarsAndAGlowingBand) {
+    auto recipe=example();
+    recipe.formatVersion=recipe.evaluatorVersion=7;
+    recipe.resolution=512; recipe.height=256;
+    recipe.nodes[0].type=NodeType::Solid; recipe.nodes[0].first={0.01f,0.01f,0.01f,1};
+    Node stars;
+    stars.id="stars"; stars.type=NodeType::Stars; stars.first={1,1,1,1}; stars.seed=7;
+    stars.stars.count=500; stars.stars.radius=0.5f; stars.stars.color=0; stars.stars.bandFraction=0;
+    recipe.nodes.push_back(stars);
+    recipe.connections={{"pattern","stars",0},{"stars","base",0}};
+    std::string text,d;
+    ASSERT_TRUE(serialize(recipe,text,d)) << d;
+    Recipe loaded;
+    ASSERT_TRUE(deserialize(text,loaded,d)) << d;
+    EXPECT_EQ(loaded.nodes.size(),recipe.nodes.size());
+    Image first,second;
+    ASSERT_TRUE(evaluate(loaded,first,d)) << d;
+    ASSERT_TRUE(evaluate(recipe,second,d)) << d;
+    EXPECT_EQ(first.pixels,second.pixels);
+    size_t lit=0; float brightest=0;
+    for (const auto& p:first.pixels) {
+        ASSERT_GE(p[0],0.01f);
+        lit+=p[0]>0.02f; brightest=std::max(brightest,p[0]);
+    }
+    EXPECT_GT(brightest,0.5f);
+    EXPECT_GT(lit,100u);
+    EXPECT_LT(lit,first.pixels.size()/20);
+
+    // Without stars, the glow alone lights the great circle around the pole (here the horizon) and not the zenith.
+    recipe.nodes.back().stars.count=0;
+    recipe.nodes.back().stars.bandGlow=1;
+    recipe.nodes.back().stars.bandLatitude=90;
+    ASSERT_TRUE(evaluate(recipe,first,d)) << d;
+    float horizon=0;
+    for (unsigned x=0;x<512;++x) horizon=std::max(horizon,first.pixels[size_t(128)*512+x][0]);
+    EXPECT_GT(horizon,0.1f);
+    EXPECT_FLOAT_EQ(first.pixels[0][0],0.01f);
+
+    recipe.formatVersion=recipe.evaluatorVersion=6;
+    EXPECT_FALSE(validate(recipe,d));
+}
+
 TEST(TexturePanorama, PerlinMappingsAreContinuousAcrossLongitude) {
     auto recipe=example();
     recipe.formatVersion=recipe.evaluatorVersion=6;

@@ -73,7 +73,7 @@ namespace {
 bool createEquirectTexture(const Phantom::VKG::VulkanContext& ctx, const Phantom::VKG::VulkanCommandPool& pool,
                            const std::string& path, float intensity,
                            VkImage& outImage, VkDeviceMemory& outMem,
-                           VkImageView& outView, VkSampler& outSampler)
+                           VkImageView& outView, VkSampler& outSampler, uint32_t& outWidth)
 {
     Phantom::Graphics::HDRImageFileReader reader;
     if (!reader.read(path)) {
@@ -84,6 +84,7 @@ bool createEquirectTexture(const Phantom::VKG::VulkanContext& ctx, const Phantom
     const int w = img.getWidth();
     const int h = img.getHeight();
     if (w <= 0 || h <= 0) return false;
+    outWidth = static_cast<uint32_t>(w);
 
     const std::vector<float> px = img.getValues(); // flat RGBA, w*h*4 floats (returned by value)
     std::vector<glm::u16vec4> half(static_cast<size_t>(w) * static_cast<size_t>(h));
@@ -129,7 +130,8 @@ bool GltfEnvironmentCubeMap::loadFromHDR(const Phantom::VKG::VulkanContext& ctx,
     VkDeviceMemory eqMem     = VK_NULL_HANDLE;
     VkImageView    eqView    = VK_NULL_HANDLE;
     VkSampler      eqSampler = VK_NULL_HANDLE;
-    if (!createEquirectTexture(ctx, pool, path, intensity, eqImage, eqMem, eqView, eqSampler)) {
+    uint32_t eqWidth = 0;
+    if (!createEquirectTexture(ctx, pool, path, intensity, eqImage, eqMem, eqView, eqSampler, eqWidth)) {
         if (eqSampler) vkDestroySampler(device, eqSampler, nullptr);
         if (eqView)    vkDestroyImageView(device, eqView, nullptr);
         if (eqImage)   vkDestroyImage(device, eqImage, nullptr);
@@ -141,6 +143,8 @@ bool GltfEnvironmentCubeMap::loadFromHDR(const Phantom::VKG::VulkanContext& ctx,
     // computeEnvironmentCube() invocation's own cube geometry buffers (created/destroyed inside
     // the call), so there is nothing to share across loadFromHDR() calls.
     GltfIBLPrecomputer precomputer;
+    // A face covers a quarter turn, so width / 4 keeps the panorama's detail (stars are about a texel wide).
+    if (cubeSize == 0) cubeSize = eqWidth >= 4096 ? 1024u : 512u;
     auto cube = precomputer.computeEnvironmentCube(ctx, pool, eqView, eqSampler, cubeSize,
                                                     std::move(equirectVert), std::move(equirectFrag));
 
