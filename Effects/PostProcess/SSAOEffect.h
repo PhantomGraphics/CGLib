@@ -56,6 +56,7 @@ public:
 
     bool init(const PostEffectContext& ctx, VkImageView inputView, VkSampler inputSampler) override;
     void apply(VkCommandBuffer cmd, uint32_t frameIndex) override;
+    VkImage      getOutputImage() const { return composite_.getColorImage(); }
     VkImageView  getOutputView()    const override { return composite_.getColorImageView(); }
     VkSampler    getOutputSampler() const override { return compositeSampler_.get(); }
     void destroy(VkDevice device) override;
