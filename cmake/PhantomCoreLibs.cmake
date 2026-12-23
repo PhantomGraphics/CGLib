@@ -207,10 +207,13 @@ function(phantom_add_meshedit_core)
         ${CGLIB_ROOT}/MeshEdit/Core/PlanarTriangulation.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshEditOperations.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshSculpt.cpp
+        ${CGLIB_ROOT}/MeshEdit/Core/MeshUvUnwrap.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshEditPicking.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshEditState.cpp
     )
     target_include_directories(MeshEditCore PUBLIC ${REPO_ROOT} ${CGLIB_ROOT}/ThirdParty/glm)
+    # Header-only Eigen (sparse solver of the conformal unwrap), vendored with Numerics.
+    target_include_directories(MeshEditCore SYSTEM PRIVATE ${CGLIB_ROOT}/Numerics/ThirdParty/eigen-3.4.0)
     target_link_libraries(MeshEditCore PUBLIC GraphicsCore)
     target_compile_options(MeshEditCore PRIVATE ${PHANTOM_WARN_FLAGS})
     target_compile_features(MeshEditCore PUBLIC cxx_std_20)
