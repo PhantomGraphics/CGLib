@@ -9,10 +9,27 @@ layout(binding=4) uniform sampler2D sceneDepth;
 layout(location=0) in vec3 world;
 layout(location=1) in vec3 normal;
 layout(location=0) out vec4 outColor;
+// The surface seen from under water: Snell's window shows what lies above, everything outside it is total internal reflection
+// (the deep water colour), and the whole lot fades with the distance travelled through the water.
+vec4 underside(vec3 n, vec3 v, vec2 uv) {
+    const float eta=1.333;
+    float cosWater=max(dot(-n,v),0.0);
+    float sinAir2=eta*eta*(1.0-cosWater*cosWater);
+    vec2 distorted=clamp(uv+n.xz*u.absorption.w*2.0,vec2(0.001),vec2(0.999));
+    vec3 above=texture(sceneImage,distorted).rgb;
+    float window=1.0-smoothstep(0.82,1.0,sinAir2);
+    float fresnel=sinAir2<1.0 ? 0.02+0.98*pow(1.0-sqrt(1.0-sinAir2),5.0) : 1.0;
+    // Total internal reflection shimmers with the slope of the waves.
+    vec3 mirrored=u.color.rgb*(0.85+2.5*length(n.xz));
+    vec3 col=mix(mirrored,above,window*(1.0-fresnel));
+    vec3 transmission=exp(-u.absorption.rgb*0.35*length(u.eye.xyz-world));
+    return vec4(mix(u.color.rgb,col,transmission),1);
+}
 void main() {
     vec3 n=normalize(normal), v=normalize(u.eye.xyz-world);
     vec4 clip=u.vp*vec4(world,1), reflected=u.reflectionVP*vec4(world,1);
     vec2 uv=clip.xy/clip.w*0.5+0.5;
+    if(u.eye.y<u.model[3].y+u.domain.z) { outColor=underside(n,v,uv); return; }
     vec2 distorted=clamp(uv+n.xz*u.absorption.w,vec2(0.001),vec2(0.999));
     float depth=texture(sceneDepth,distorted).r;
     vec4 bottom=u.inverseVP*vec4(distorted*2-1,depth,1);
