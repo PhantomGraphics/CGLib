@@ -1,5 +1,5 @@
 #include "CGLib/MeshEdit/Core/MeshBake.h"
-#include "CGLib/MeshEdit/Core/MeshTangents.h"
+#include "CGLib/Graphics/Core/MeshTangents.h"
 
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -77,7 +77,7 @@ glm::vec3 decodeCentre(const Mesh& low, const Baked& baked, int size) {
 		n.push_back({ v[3], v[4], v[5] });
 		uv.push_back({ v[6], v[7] });
 	}
-	const auto t = meshTangents(p, n, uv, low.indices.data(), static_cast<uint32_t>(low.indices.size()));
+	const auto t = Phantom::Graphics::meshTangents(p, n, uv, low.indices.data(), static_cast<uint32_t>(low.indices.size()));
 	const glm::vec3 tangent(t[0]), bitangent = glm::cross(n[0], tangent) * t[0].w;
 	const size_t i = (static_cast<size_t>(size / 2) * size + size / 2) * 4;
 	const glm::vec3 map = glm::vec3(baked.normal[i], baked.normal[i + 1], baked.normal[i + 2]) / 255.f * 2.f - 1.f;
@@ -181,7 +181,7 @@ TEST(MeshTangentsTest, BitangentPointsTowardDecreasingV) {
 	const std::vector<uint32_t> indices{ 0, 1, 2 };
 	for (const float flip : { 1.f, -1.f }) {
 		const std::vector<glm::vec2> uv{ {0, flip}, {1, flip}, {0, 0} };
-		const auto t = Phantom::MeshEdit::meshTangents(p, n, uv, indices.data(), 3);
+		const auto t = Phantom::Graphics::meshTangents(p, n, uv, indices.data(), 3);
 		const glm::vec3 bitangent = glm::cross(n[0], glm::vec3(t[0])) * t[0].w;
 		EXPECT_NEAR(bitangent.y, flip, 1e-5f);
 	}

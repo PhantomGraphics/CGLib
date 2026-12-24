@@ -38,6 +38,7 @@ if(PHANTOM_GTEST_FOUND)
         SOURCES
             ${GLTFCORETEST_ROOT}/CharacterPoseTest.cpp
             ${GLTFCORETEST_ROOT}/CharacterPoseBakeTest.cpp
+            ${GLTFCORETEST_ROOT}/GltfTangentTest.cpp
         INCLUDES ${GLTFCORETEST_ROOT}
         LINK GltfCore
     )

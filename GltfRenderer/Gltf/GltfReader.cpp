@@ -3,6 +3,8 @@
 #include "../../File/Core/GltfFileReader.h"
 
 #include "../../Graphics/Core/ImageCodec.h"
+#include "../../Graphics/Core/MeshTangents.h"
+#include "GltfAccessorView.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -25,6 +27,53 @@ std::optional<std::vector<uint8_t>> readFile(const std::filesystem::path& p) {
     std::vector<uint8_t> buf(static_cast<size_t>(sz));
     f.read(reinterpret_cast<char*>(buf.data()), sz);
     return buf;
+}
+
+// glTF asks the client to compute tangents when a normal-mapped primitive has no TANGENT. They follow the UVs the normal
+// map is sampled with (its UV set and KHR_texture_transform). A primitive without normals or those UVs is left alone.
+void addMissingTangents(GltfDocument& doc) {
+    for (auto& mesh : doc.meshes)
+        for (auto& prim : mesh.primitives) {
+            if (prim.tangentAccessor >= 0 || prim.positionAccessor < 0 || prim.normalAccessor < 0
+                || prim.materialIndex < 0 || prim.materialIndex >= static_cast<int>(doc.materials.size())) continue;
+            const GltfTextureInfo& map = doc.materials[prim.materialIndex].normalTexture;
+            const int uvAccessor = map.texCoord == 1 ? prim.texCoord1Accessor : prim.texCoord0Accessor;
+            if (map.index < 0 || uvAccessor < 0) continue;
+
+            const GltfAccessorView positions(doc, prim.positionAccessor), normals(doc, prim.normalAccessor), uvs(doc, uvAccessor);
+            const size_t count = positions.count();
+            if (normals.count() != count || uvs.count() != count) continue;
+            std::vector<glm::vec3> p(count), n(count);
+            std::vector<glm::vec2> uv(count);
+            const float c = std::cos(map.transformRotation), s = std::sin(map.transformRotation);
+            for (size_t i = 0; i < count; ++i) {
+                p[i] = positions.get<glm::vec3>(i);
+                n[i] = normals.get<glm::vec3>(i);
+                uv[i] = uvs.get<glm::vec2>(i);
+                if (map.hasTransform) {   // the shader's applyTextureTransform; the offset does not change tangents
+                    const glm::vec2 scaled = uv[i] * glm::vec2(map.transformScaleX, map.transformScaleY);
+                    uv[i] = { scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c };
+                }
+            }
+
+            std::vector<uint32_t> indices;
+            bool inRange = true;
+            if (prim.indicesAccessor >= 0) {
+                const GltfAccessorView view(doc, prim.indicesAccessor);
+                indices.resize(view.count());
+                for (size_t i = 0; i < indices.size(); ++i) {
+                    indices[i] = readIndexValue(view, doc.accessors[prim.indicesAccessor], i);
+                    inRange = inRange && indices[i] < count;
+                }
+            } else {
+                indices.resize(count);
+                for (size_t i = 0; i < count; ++i) indices[i] = static_cast<uint32_t>(i);
+            }
+            if (!inRange) continue;
+
+            const auto tangents = Phantom::Graphics::meshTangents(p, n, uv, indices.data(), static_cast<uint32_t>(indices.size()));
+            prim.tangentAccessor = appendAccessor(doc, tangents, GltfComponentType::Float, GltfAccessorType::Vec4);
+        }
 }
 
 std::vector<uint8_t> decodeBase64(const std::string& s) {
@@ -319,5 +368,6 @@ GltfDocument GltfReader::load(const Phantom::File::GltfFile& src, const std::fil
     }
 
     doc.defaultScene = src.defaultScene;
+    addMissingTangents(doc);
     return doc;
 }

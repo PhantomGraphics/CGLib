@@ -1,5 +1,5 @@
 #include "MeshBake.h"
-#include "MeshTangents.h"
+#include "../../Graphics/Core/MeshTangents.h"
 #include "TriangleBvh.h"
 
 #include <algorithm>
@@ -155,7 +155,7 @@ bool MeshBaker::setLow(const BakeSurface& in, std::string* error) {
 	if (!load(in, low, &localPosition, &localNormal, &normalMatrix, error)) return false;
 
 	// The renderer computes tangents from the local data and carries them (and the bitangent) through the normal matrix.
-	const auto tangents = meshTangents(localPosition, localNormal, low.uv, low.indices.data(), static_cast<uint32_t>(low.indices.size()));
+	const auto tangents = Phantom::Graphics::meshTangents(localPosition, localNormal, low.uv, low.indices.data(), static_cast<uint32_t>(low.indices.size()));
 	for (size_t i = 0; i < tangents.size(); ++i) {
 		const glm::vec3 t = glm::normalize(normalMatrix * glm::vec3(tangents[i]));
 		low.tangent.push_back(t);

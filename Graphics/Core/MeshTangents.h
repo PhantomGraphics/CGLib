@@ -1,12 +1,13 @@
 #pragma once
-// Tangent basis of a triangle mesh with UVs. The viewport renderer and the normal-map baker (MeshBake.h) must use the
-// same one, or a baked map does not decode to the surface it was baked from. Header only (no library dependency).
+// Tangent basis of a triangle mesh with UVs. The renderers, the glTF reader (for files without TANGENT) and the normal-map
+// baker (MeshEdit/Core/MeshBake.h) must use the same one, or a normal map does not decode to the intended surface.
+// Header only (no library dependency).
 #include <glm/glm.hpp>
 #include <cmath>
 #include <cstdint>
 #include <vector>
 
-namespace Phantom::MeshEdit {
+namespace Phantom::Graphics {
 
 // Per-vertex tangents from the UVs (accumulated per triangle, Gram-Schmidt against the normal); w is the bitangent sign:
 // cross(normal, tangent) * w points along DECREASING V. Texture row 0 is v = 0 (the top of the image), so this is the
@@ -26,7 +27,7 @@ inline std::vector<glm::vec4> meshTangents(const std::vector<glm::vec3>& p, cons
 	}
 	std::vector<glm::vec4> out(p.size());
 	for (size_t i = 0; i < p.size(); ++i) {
-		glm::vec3 nn = glm::normalize(n[i]);
+		glm::vec3 nn = glm::dot(n[i], n[i]) > 1e-20f ? glm::normalize(n[i]) : glm::vec3(0, 0, 1);
 		glm::vec3 t = tan[i] - nn * glm::dot(nn, tan[i]);
 		if (glm::dot(t, t) < 1e-12f) { t = std::abs(nn.y) < .99f ? glm::cross(glm::vec3(0, 1, 0), nn) : glm::vec3(1, 0, 0); }
 		t = glm::normalize(t);
@@ -36,4 +37,4 @@ inline std::vector<glm::vec4> meshTangents(const std::vector<glm::vec3>& p, cons
 	return out;
 }
 
-} // namespace Phantom::MeshEdit
+} // namespace Phantom::Graphics
