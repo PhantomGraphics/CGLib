@@ -365,7 +365,7 @@ namespace Phantom::MeshEdit {
 	namespace detail {
 
 		bool splitCharts(const EditableMesh& in, const std::vector<uint32_t>& faceIds, float angleDeg, std::vector<FaceChart>& charts,
-		                 std::string* error) {
+		                 std::string* error, bool planar) {
 			if (faceIds.empty()) return fail(error, "no faces selected");
 			if (!std::isfinite(angleDeg) || angleDeg <= 0.f || angleDeg > 180.f) return fail(error, "the chart angle must be between 0 and 180 degrees");
 			const std::set<uint32_t> selected(faceIds.begin(), faceIds.end());
@@ -393,16 +393,18 @@ namespace Phantom::MeshEdit {
 				for (uint32_t x : e.second) for (uint32_t y : e.second) if (x != y) neighbours[x].push_back(y);
 			}
 
-			// Flood fill, comparing each candidate with the chart's running average normal.
+			// Flood fill, comparing each candidate with the chart's running average normal. `seedLimit` also bounds the angle to the
+			// first face of the chart (-2 = no bound).
 			const bool unlimited = angleDeg >= 180.f;
 			const double limit = std::cos(double(angleDeg) * kPi / 180.0) - 1e-9;
-			charts.clear();
+			const auto length = [](const std::array<double, 3>& v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+			const auto dot = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
 			std::set<uint32_t> done;
-			for (const auto& f : in.faces) {
-				if (!selected.count(f.id) || done.count(f.id)) continue;
+			const auto flood = [&](uint32_t first, double seedLimit) {
 				FaceChart chart;
-				std::vector<uint32_t> stack{ f.id };
-				done.insert(f.id);
+				const std::array<double, 3> seed = info[first].n;
+				std::vector<uint32_t> stack{ first };
+				done.insert(first);
 				while (!stack.empty()) {
 					const uint32_t cur = stack.back(); stack.pop_back();
 					chart.faces.push_back(cur);
@@ -410,15 +412,38 @@ namespace Phantom::MeshEdit {
 					for (int k = 0; k < 3; ++k) chart.normal[k] += ci.n[k] * ci.area;
 					for (uint32_t nb : neighbours[cur]) {
 						if (done.count(nb)) continue;
-						const double len = std::sqrt(chart.normal[0] * chart.normal[0] + chart.normal[1] * chart.normal[1] + chart.normal[2] * chart.normal[2]);
+						const double len = length(chart.normal);
 						const Info& ni = info[nb];
-						const double d = len > 1e-12 ? (chart.normal[0] * ni.n[0] + chart.normal[1] * ni.n[1] + chart.normal[2] * ni.n[2]) / len : 1.0;
-						if (!unlimited && d < limit) continue;
+						const double d = len > 1e-12 ? dot(chart.normal, ni.n) / len : 1.0;
+						if (!unlimited && (d < limit || dot(seed, ni.n) < seedLimit)) continue;
 						done.insert(nb);
 						stack.push_back(nb);
 					}
 				}
-				charts.push_back(std::move(chart));
+				return chart;
+			};
+			// The running average drifts across a curved surface, so a chart can end up with faces turned away from the direction
+			// it is projected along; those fold over their neighbours. Such a chart is split again, bounded by its seed face too:
+			// with both bounds at most 44 degrees every face stays within 88 degrees of the average.
+			const double strict = std::cos(std::min(double(angleDeg), 44.0) * kPi / 180.0) - 1e-9;
+			charts.clear();
+			for (const auto& f : in.faces) {
+				if (!selected.count(f.id) || done.count(f.id)) continue;
+				FaceChart chart = flood(f.id, -2.0);
+				const double len = length(chart.normal);
+				const bool folds = planar && !unlimited && std::any_of(chart.faces.begin(), chart.faces.end(), [&](uint32_t id) {
+					return !(dot(chart.normal, info[id].n) > 0.02 * len);
+				});
+				if (!folds) { charts.push_back(std::move(chart)); continue; }
+				for (uint32_t id : chart.faces) done.erase(id);
+				const std::set<uint32_t> members(chart.faces.begin(), chart.faces.end());
+				// Faces outside this chart are either done already or wait for their own turn.
+				std::vector<uint32_t> held;
+				for (const auto& other : in.faces)
+					if (selected.count(other.id) && !members.count(other.id) && done.insert(other.id).second) held.push_back(other.id);
+				for (const auto& member : in.faces)
+					if (members.count(member.id) && !done.count(member.id)) charts.push_back(flood(member.id, strict));
+				for (uint32_t id : held) done.erase(id);
 			}
 			return true;
 		}

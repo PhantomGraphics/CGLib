@@ -253,3 +253,41 @@ TEST(MeshUvIslands, ASelectionGrowsToItsWholeIsland) {
 	EXPECT_EQ(12u, island.size());                       // the side, not the caps
 	EXPECT_FALSE(uvIslandFaces(out, {}, island, &error));
 }
+
+// A chart that grows by its running average used to wrap far enough round a curved surface to project faces back to front,
+// which made the islands overlap (and `mesh bake` refuse the mesh).
+TEST(MeshUvUnwrap, ProjectingACurvedSurfaceNeverFoldsAFaceBackwards) {
+	const int around = 160, along = 101;
+	EditableMesh m;
+	std::vector<uint32_t> v;
+	for (int j = 0; j < along; ++j) {
+		const float t = kPi * (float(j) + 0.5f) / float(along + 1);
+		for (int i = 0; i < around; ++i) {
+			const float a = 2.f * kPi * float(i) / float(around);
+			v.push_back(m.addVertex(6.f * std::cos(t), 1.6f * std::sin(t) * std::cos(a), 1.2f * std::sin(t) * std::sin(a)));
+		}
+	}
+	const auto at = [&](int i, int j) { return v[size_t(j) * around + size_t(i % around)]; };
+	for (int j = 0; j + 1 < along; ++j)
+		for (int i = 0; i < around; ++i)
+			m.addFace({ corner(at(i, j)), corner(at(i, j + 1)), corner(at(i + 1, j + 1)), corner(at(i + 1, j)) });
+
+	m.rebuildEdges();
+	for (float angle : { 40.f, 66.f }) {
+		EditableMesh out;
+		std::string error;
+		size_t charts = 0;
+		ASSERT_TRUE(unwrapFaces(m, faceIds(m), angle, 0.01f, out, &error, &charts)) << error;
+		int folded = 0;
+		for (const auto& f : out.faces) {
+			double area = 0;
+			for (size_t i = 0; i < f.loop.size(); ++i) {
+				const auto& a = f.loop[i].uv;
+				const auto& b = f.loop[(i + 1) % f.loop.size()].uv;
+				area += double(a[0]) * b[1] - double(b[0]) * a[1];
+			}
+			if (area < 0) ++folded;
+		}
+		EXPECT_EQ(folded, 0) << "angle " << angle << ", charts " << charts;
+	}
+}

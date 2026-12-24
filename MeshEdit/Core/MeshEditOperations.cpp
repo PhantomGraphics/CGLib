@@ -1007,7 +1007,7 @@ bool unwrapFaces(const EditableMesh& in, const std::vector<uint32_t>& faceIds, f
 	if (faceIds.empty()) { fail(error, "no faces selected"); return false; }
 	if (!std::isfinite(margin) || margin < 0.f || margin > 0.25f) { fail(error, "the margin must be between 0 and 0.25"); return false; }
 	std::vector<detail::FaceChart> split;
-	if (!detail::splitCharts(in, faceIds, angleDeg, split, error)) return false;
+	if (!detail::splitCharts(in, faceIds, angleDeg, split, error, true)) return false;
 
 	struct Chart {
 		std::vector<uint32_t> faces;

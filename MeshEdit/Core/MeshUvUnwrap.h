@@ -48,9 +48,10 @@ namespace Phantom::MeshEdit {
 			std::array<double, 3> normal{ 0, 0, 0 };  // area-weighted sum (not normalized)
 		};
 		// Flood fill over non-seam edges while each face stays within angleDeg of the chart's running average normal (180 = no
-		// angle limit). Charts come in mesh face order. Fails for an empty selection, a missing face or a face without area.
+		// angle limit). `planar`: the charts are projected flat, so a chart with faces turned away from its average is split again.
+		// Charts come in mesh face order. Fails for an empty selection, a missing face or a face without area.
 		bool splitCharts(const EditableMesh& in, const std::vector<uint32_t>& faceIds, float angleDeg, std::vector<FaceChart>& charts,
-		                 std::string* error);
+		                 std::string* error, bool planar = false);
 
 		struct PackRect { double w = 0, h = 0, x = 0, y = 0; };
 		// Shelf packing, tallest first; fills x / y and returns the scale that brings the packing into the unit square.
