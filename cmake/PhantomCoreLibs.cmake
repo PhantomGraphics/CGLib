@@ -199,6 +199,7 @@ function(phantom_add_meshedit_core)
     add_library(MeshEditCore STATIC
         ${CGLIB_ROOT}/MeshEdit/Core/EditableMesh.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/EditableMeshConvert.cpp
+        ${CGLIB_ROOT}/MeshEdit/Core/MeshBake.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshBoolean.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshJoin.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshReduction.cpp
@@ -217,6 +218,11 @@ function(phantom_add_meshedit_core)
     target_link_libraries(MeshEditCore PUBLIC GraphicsCore)
     target_compile_options(MeshEditCore PRIVATE ${PHANTOM_WARN_FLAGS})
     target_compile_features(MeshEditCore PUBLIC cxx_std_20)
+    # The normal-map / occlusion baker (MeshBake) traces its rows in parallel.
+    find_package(OpenMP)
+    if(OpenMP_CXX_FOUND)
+        target_link_libraries(MeshEditCore PRIVATE OpenMP::OpenMP_CXX)
+    endif()
 endfunction()
 
 function(phantom_add_gltf_core)
