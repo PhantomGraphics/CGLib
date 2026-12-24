@@ -1,5 +1,5 @@
 #pragma once
-// Per-channel animation tracks of one object (moved from PhantomStudio, docs/todo/PLAN_phantomstudio_library_extraction.md Phase 1).
+// Per-channel animation tracks of one object (moved from PhantomStudio).
 // Pure data + math: no Vulkan, no scene types, so it is unit-testable on its own.
 #include <array>
 #include <map>
@@ -93,7 +93,7 @@ namespace Phantom::Animation {
 	// frame, the path between keys becomes the shortest rotation. Returns false if already in quaternion mode.
 	bool convertRotationToQuaternion(AnimTracks& tracks);
 
-	// ---- Characters (docs/todo/PLAN_phantomstudio_animation_authoring.md Phase 5) ----
+	// ---- Characters ----
 	// How a character's imported clip (SceneObject::activeAnimationIndex) is placed on the scene timeline. The clip itself is
 	// never edited (the GltfDocument is shared); this only maps scene time to clip time:
 	//   t = (sceneSeconds - startFrame / fps) * speed;  t < 0 holds the first pose;

@@ -11,7 +11,7 @@
 namespace Phantom::SceneRuntime::Universe {
 
 // UI-independent editing API over a ".universe" v2 document (Blender->Universe authoring loop
-// stage 1, docs/todo/PLAN_blender_universe_authoring_loop.md). Studio's command session calls
+// stage 1). Studio's command session calls
 // this instead of flattening the asset-backed scene into its own primitive model, so a
 // "meshAsset" component's assetId/nodeId, every node UUID, the rigidBody "authored" base copy,
 // "authoredTransform" and any field this API does not know all survive an edit + save untouched.

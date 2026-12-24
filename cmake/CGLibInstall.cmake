@@ -1,5 +1,5 @@
 # CGLibInstall.cmake -- install rules, exported targets and package config for the
-# CPU-only components (docs/standalone-repository-plan.md, PLAN_cglib_refactoring Phase 2).
+# CPU-only components (docs/standalone-repository-plan.md).
 #
 # Included from the top-level CMakeLists.txt after every target is defined. Enabled by
 # CGLIB_INSTALL (default ON only when CGLib is the top-level project, so Phantom's

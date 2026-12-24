@@ -975,7 +975,7 @@ TEST(MarkSeams, SeamsSeparateChartsEvenAtAWideAngleAndFollowTheirEdges) {
     EXPECT_FALSE(markSeams(box, ring, false, out, &error));       // none of them is a seam
 }
 
-// ---- material slots on faces (docs/todo/PLAN_phantomstudio_modeling_usability.md, stage 2) ----
+// ---- material slots on faces (stage 2) ----
 namespace {
 EditableMesh slottedBox() {
     auto box = makeEditableBox();

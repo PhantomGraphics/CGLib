@@ -112,7 +112,7 @@ namespace Phantom::Gltf {
         // No-op if hasAssetCamera() is false. `true` (re-)computes the projection from the
         // stored camera against the current viewport aspect, so a later resize (onSwapChainCreated())
         // re-pushing this keeps an aspectRatio-less camera correct -- same hazard Universe's
-        // review R3 fixed (docs/todo/PLAN_blender_universe_authoring_loop.md).
+        // review R3 fixed.
         void setUseAssetCamera(bool use);
 
     private:

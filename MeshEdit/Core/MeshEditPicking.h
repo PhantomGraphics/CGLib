@@ -1,5 +1,5 @@
 #pragma once
-// Screen-space picking of EditableMesh elements (docs/todo/PLAN_phantomstudio_mesh_editing.md section 3.3).
+// Screen-space picking of EditableMesh elements.
 // Pure CPU: no Vulkan, no scene. The caller supplies the object's model matrix and the camera used to draw it.
 #ifndef GLM_FORCE_RADIANS
 #define GLM_FORCE_RADIANS

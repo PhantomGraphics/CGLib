@@ -306,7 +306,7 @@ TEST(RigSkinningTest, TransformRejectsSingularAndNonFinite)
     EXPECT_EQ(m.vertices[1].position, f.mesh.vertices[1].position);
 }
 
-// ---- limited automatic weights (docs/todo/PLAN_phantomstudio_character_workflow.md Phase 2) ----
+// ---- limited automatic weights ----
 
 namespace {
 

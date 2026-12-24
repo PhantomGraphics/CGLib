@@ -1,4 +1,4 @@
-// Lifecycle contract for the VKG wrapper classes (docs/todo/PLAN_cglib_refactoring.md Phase 3):
+// Lifecycle contract for the VKG wrapper classes:
 //   * destroy() on a never-created object is a no-op and destroy() twice is safe,
 //   * create() on a live object releases the previous handles first (no leak),
 //   * a failed create() leaves the object invalid.

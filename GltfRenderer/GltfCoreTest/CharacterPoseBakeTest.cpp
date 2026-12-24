@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <memory>
 
-// CPU pose bake, moved from PhantomStudio's CharacterPoseBakerTest (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 3).
+// CPU pose bake, moved from PhantomStudio's CharacterPoseBakerTest.
 using namespace Phantom::Gltf;
 
 namespace {

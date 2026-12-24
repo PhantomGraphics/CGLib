@@ -22,8 +22,8 @@ namespace Phantom::VKG { class VulkanContext; class VulkanCommandPool; }
 namespace Phantom::Volume {
 
 /**
- * @brief GPU single-scattering raymarcher over a density 3D image
- * (docs/todo/SPEC_volume_raymarch.md). Mirrors VolumeScattering.cpp, the CPU reference.
+ * @brief GPU single-scattering raymarcher over a density 3D image.
+ * Mirrors VolumeScattering.cpp, the CPU reference.
  *
  * Owns the density and sun-transmittance images, a compute pass that fills the latter from the
  * former, and a fullscreen pass that raymarches into the current render pass with premultiplied

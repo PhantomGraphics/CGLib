@@ -14,7 +14,7 @@ namespace Phantom::SceneRuntime {
 // `.universe`'s entity blocks do (mesh/rigidBody/cloth/fluid keys,
 // CGApp/Universe/UniverseSceneIO.cpp) -- `data` carries that kind's fields as an arbitrary
 // JSON object rather than a typed C++ struct per kind. This is a deliberate first-slice
-// simplification (docs/todo/PLAN_blender_universe_authoring_loop.md Phase 2 item 2):
+// simplification:
 // versioned typed component schemas, migration, and edit/play snapshots are a separate,
 // not-yet-implemented increment layered on top of this generic store.
 struct ComponentRecord {

@@ -57,7 +57,7 @@ MSVC ランタイムは Debug `/MDd`、その他 `/MD`。オフラインでは
 
 主なターゲット: `MathCore`, `MathTest`, `GraphicsCore`, `GraphicsTest`, `NumericsCore`,
 `SpaceCore`, `FileCore`, `AnimationCore`, `VolumeCore`,
-`GeometryNodeCore`（`Phantom::GeometryNode` -- ノードグラフの CPU 評価、Field/属性 domain/seed 契約を含む、`docs/todo/PLAN_geometry_node.md`）, `GeometryNodeTest`,
+`GeometryNodeCore`（`Phantom::GeometryNode` -- ノードグラフの CPU 評価、Field/属性 domain/seed 契約を含む）, `GeometryNodeTest`,
 `AssetCore`, `AssetCoreTest`, `SceneRuntimeCore`, `SceneRuntimeTest`, `PugixmlCore`,
 `VulkanGraphicsCore`, `VulkanGraphicsTest`, `UIWidgetsCore`。`AssetCore`（`Phantom::Asset` --
 project-relative asset id/URI/manifest、Vulkan/Math 非依存）は `docs/spec/phantom_asset_manifest.md`
@@ -159,7 +159,7 @@ Viewport/scissor は dynamic state なので `PipelineConfig` に含めない。
 
 ## リファクタリング関連ドキュメント
 
-計画: ルートの `docs/todo/PLAN_cglib_refactoring.md`（実施記録つき）。成果物は `docs/` 配下:
+成果物は `docs/` 配下:
 `baseline-2026-10-05.md`（テスト・ターゲット基準）、`header-usage-2026-10-05.md`（公開ヘッダー利用表）、
 `third-party.md`（依存の分類・ライセンス）、`vulkan-ownership.md`（VulkanGraphics の所有権表）、
 `scene-usage-2026-10-06.md`（Scene/SceneRuntime 利用表）、`ui-widgets-ownership.md`（UIWidgets の非所有規約）、

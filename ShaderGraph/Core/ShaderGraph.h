@@ -1,6 +1,6 @@
 #pragma once
 
-// Shader graph (docs/todo/PLAN_phantomstudio_shader_graph.md Phase 1).
+// Shader graph.
 //
 // CPU-only foundation: graph model, node registry, validation, typed GLSL
 // generation and JSON. No Vulkan / WPF / Studio dependency, no exceptions
@@ -155,7 +155,7 @@ std::vector<float> packParameters(const Graph& g, const CompileResult& r);
 // Maps a GLSL compiler error line back to a node (0 when outside any node).
 NodeId nodeForGlslLine(const CompileResult& r, int line);
 
-// ---- assets (docs/todo/PLAN_phantomstudio_shader_graph.md section 6) -------------
+// ---- assets -------------
 //
 // A graph can expose some parameters; a consumer shares the asset graph and sets those names per use (overrides)
 // without touching its structure. The effective graph is the asset graph with the overrides written into the matching

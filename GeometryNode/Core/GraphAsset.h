@@ -1,6 +1,6 @@
 #pragma once
 
-// Reusable graphs (docs/todo/PLAN_geometry_node.md Phase 6). A graph can name some of its unlinked input sockets
+// Reusable graphs. A graph can name some of its unlinked input sockets
 // ("exposed parameters"); a consumer that uses the graph as a shared asset sets those names per use (overrides)
 // without touching the graph structure. The effective graph is the asset graph with the overrides written into the
 // matching node parameters, so evaluation, caching and JSON need no special case.

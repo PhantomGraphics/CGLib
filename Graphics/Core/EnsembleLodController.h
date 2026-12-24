@@ -1,8 +1,7 @@
 #pragma once
 
 // -----------------------------------------------------------------------------
-// EnsembleLodController -- CPU-only adaptive ensemble-count state machine
-// (docs/todo/PLAN_pbvr_gps_ensemble_lod.md Phase 2).
+// EnsembleLodController -- CPU-only adaptive ensemble-count state machine.
 //
 // GaussianPointRenderer's LodMode::Manual (Phase 1) lets the user fix
 // ensemblesPerFrame/targetEnsembles by hand. LodMode::Adaptive instead asks
@@ -28,8 +27,8 @@
 // any LOD-driving render graph.
 //
 // Moved here from PointCloud/GSView/ (header-only, no link dependency) on
-// 2026-09-24 so PhysicsView's Flame PBVR can share it
-// (docs/todo/PLAN_flame_sph_pbvr_improvement.md Phase 4). GSView keeps a
+// 2026-09-24 so PhysicsView's Flame PBVR can share it.
+// GSView keeps a
 // `Phantom::GSView::EnsembleLodController` alias in its old header.
 // -----------------------------------------------------------------------------
 

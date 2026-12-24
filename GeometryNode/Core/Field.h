@@ -1,6 +1,6 @@
 #pragma once
 
-// Phantom::GeometryNode -- attribute domains and Fields (docs/todo/PLAN_geometry_node.md Phase 4).
+// Phantom::GeometryNode -- attribute domains and Fields.
 //
 // A Field is an immutable per-element expression that is evaluated lazily by the node that
 // consumes it (Set Position, Delete Geometry, ...), against that node's geometry. A Field is NOT a

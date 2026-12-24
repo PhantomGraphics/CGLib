@@ -1,6 +1,6 @@
 #pragma once
-// Seam-based UV unwrap (LSCM), UV islands, island packing and distortion measures for EditableMesh
-// (docs/todo/phantomstudio/PLAN_phantomstudio_uv_unwrap.md). Same contract as MeshEditOperations: the input is immutable,
+// Seam-based UV unwrap (LSCM), UV islands, island packing and distortion measures for EditableMesh.
+// Same contract as MeshEditOperations: the input is immutable,
 // the output is a new validated mesh, a failure leaves `out` untouched and says why. No exceptions.
 #include "EditableMesh.h"
 #include <array>

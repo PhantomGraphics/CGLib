@@ -7,7 +7,7 @@ namespace Phantom {
 
 /**
  * @brief Participating-medium parameters shared by the CPU reference, the GPU
- * raymarcher and the PBVR (docs/todo/SPEC_volume_raymarch.md). The density grid
+ * raymarcher and the PBVR. The density grid
  * holds a mass density [kg/m^3]; extinction = kExt * density [1/m].
  */
 struct ScatteringParams {

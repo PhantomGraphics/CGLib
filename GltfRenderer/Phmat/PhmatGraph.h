@@ -13,7 +13,7 @@ namespace Phantom::Gltf::Phmat
 // Phase 4C, first vertical slice: a small, versioned material *graph* source format
 // (".phmat", JSON) that compiles down to a gltf.frag-compatible GLSL fragment shader (see
 // PhmatCompiler.h) -- SPIR-V is a regenerable cache of that compile, never the source of
-// truth (docs/todo/PLAN_blender_universe_authoring_loop.md Phase 4C item 1). The node set is
+// truth. The node set is
 // deliberately limited to what item 2 names: constant, texture, UV, normal (mapping), mix,
 // math, and a single terminal PBR-output node. All non-constant node inputs are references to
 // another node's `id` (a JSON string) rather than inline literals -- keeps the grammar uniform

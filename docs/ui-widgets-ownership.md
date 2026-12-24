@@ -1,6 +1,6 @@
 # UIWidgets の所有権・寿命の規約
 
-`docs/todo/PLAN_cglib_refactoring.md` Phase 5。`UIWidgets/IWindow.h`・`IView.h`・`Panel.h` の実装から読み取った
+`UIWidgets/IWindow.h`・`IView.h`・`Panel.h` の実装から読み取った
 現行の契約を文書化したもの（挙動の変更は伴わない）。
 
 ## 規約

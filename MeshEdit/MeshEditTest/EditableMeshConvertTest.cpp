@@ -5,7 +5,7 @@
 #include <cmath>
 #include <string>
 
-// Render-mesh <-> EditableMesh conversion, moved from PhantomStudio (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 2).
+// Render-mesh <-> EditableMesh conversion, moved from PhantomStudio.
 using namespace Phantom::MeshEdit;
 using Phantom::Graphics::MeshData;
 using Phantom::Graphics::MeshVertex;

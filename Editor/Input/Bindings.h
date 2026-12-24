@@ -9,7 +9,7 @@
 
 namespace Phantom::Editor {
 
-// Binding kinds (docs/todo/PLAN_universe_command_ui.md §4.2):
+// Binding kinds:
 //   Trigger: runs `command` once when the input fires (press by default, or release with state=release)
 //   Delta:   runs `command` with $dx / $dy / $value replaced, for drags, cursor moves, wheel, axes
 //   Action:  maps the input onto a named action value that a controller reads every frame

@@ -39,7 +39,7 @@ cmake --build --preset windows-debug
 .\build\windows-debug\CGLib\Space\SpaceTest.exe --gtest_filter=KDTreeTest.Insert
 ```
 
-`SpaceTest/TEST_IMPROVEMENT_PLAN.md` はテスト方針のメモ。2026-10-11 の Space リファクタリング（`docs/todo/PLAN_space_refactoring.md`）で、brute-force との固定 seed 差分テスト（`DifferentialTest`）・入力検証（`InputValidationTest`）・結果 API とワークスペース（`ResultApiTest`/`AllocationTest`）・Tree の所有契約（`TreeContractTest`）・幾何クエリの退化ケース（`GeometryContractTest`）・SpaceView の CPU 側（`SpaceDemoTest`）を追加した。
+`SpaceTest/TEST_IMPROVEMENT_PLAN.md` はテスト方針のメモ。2026-10-11 の Space リファクタリングで、brute-force との固定 seed 差分テスト（`DifferentialTest`）・入力検証（`InputValidationTest`）・結果 API とワークスペース（`ResultApiTest`/`AllocationTest`）・Tree の所有契約（`TreeContractTest`）・幾何クエリの退化ケース（`GeometryContractTest`）・SpaceView の CPU 側（`SpaceDemoTest`）を追加した。
 **各 API の契約（順序・境界・寿命・退化入力の結果）は `docs/spec/space_api_contracts.md`（ルート）を参照。**
 
 注意: この環境では ninja が MSVC のヘッダー依存を追跡できないことがあり、クラスのレイアウトを変えるヘッダー変更のあとは `cmake --build ... --clean-first` が必要（`docs/spec/space_api_contracts.md` §9.5）。

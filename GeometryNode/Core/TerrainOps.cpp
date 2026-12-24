@@ -1,7 +1,7 @@
 #include "GeometryOps.h"
 #include "Math/Noise/PerlinNoise.h"
 
-// Height-field terrain (docs/todo/PLAN_geometry_node.md section 9). The noise and mesh construction are the
+// Height-field terrain. The noise and mesh construction are the
 // algorithm of the former Phantom::Terrain module (generatorVersion 1), moved here unchanged so existing
 // terrain recipes reproduce the same mesh: seeded Perlin-style gradient noise (permutation shuffled with
 // splitmix32), fBm normalised by the amplitude sum, central-difference normals, buildPlane() topology.

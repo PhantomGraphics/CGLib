@@ -1,5 +1,5 @@
 #pragma once
-// Pure shape operations on an EditableMesh (docs/todo/PLAN_phantomstudio_mesh_editing.md section 3.3/3.4).
+// Pure shape operations on an EditableMesh.
 // Every operation reads an immutable input and produces a NEW validated mesh (fresh revision); on failure the output is
 // untouched and *error says why. No exceptions, no scene types.
 #include "EditableMesh.h"
@@ -174,7 +174,7 @@ namespace Phantom::MeshEdit {
 	bool dissolveElements(const EditableMesh& in, ElementKind kind, const std::vector<uint32_t>& ids, EditableMesh& out,
 	                      std::string* error = nullptr, std::vector<uint32_t>* mergedFaces = nullptr, size_t* skipped = nullptr);
 
-	// ---- non-destructive modifiers (docs/todo/PLAN_phantomstudio_mesh_editing.md Phase 7) ----
+	// ---- non-destructive modifiers ----
 	// A stack on an EditableMesh object: the editing master stays untouched, the evaluated mesh is what renders and exports.
 	struct MeshModifier {
 		enum class Type { Mirror, Subdivision, Array };

@@ -7,7 +7,7 @@
 #include <fstream>
 
 // End-to-end graph compile (GLSL, SPIR-V, diagnostics), structural classification and the structure signature, moved from
-// PhantomStudio's ShaderGraphAdapter (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 4).
+// PhantomStudio's ShaderGraphAdapter.
 using namespace Phantom::ShaderGraph;
 
 namespace {

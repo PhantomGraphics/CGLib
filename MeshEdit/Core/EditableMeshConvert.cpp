@@ -7,7 +7,7 @@
 #include <string>
 
 // Conversions between the render mesh (Graphics::MeshData: one vertex per corner, triangles) and EditableMesh (logical
-// topology). Moved from PhantomStudio (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 2).
+// topology). Moved from PhantomStudio.
 namespace Phantom::MeshEdit {
 
 using Graphics::MeshData;

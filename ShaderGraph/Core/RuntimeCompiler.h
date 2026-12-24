@@ -1,7 +1,6 @@
 #pragma once
 
-// Runtime GLSL -> SPIR-V compilation and the "mesh surface" fragment ABI
-// (docs/todo/PLAN_phantomstudio_shader_graph.md Phase 0).
+// Runtime GLSL -> SPIR-V compilation and the "mesh surface" fragment ABI.
 //
 // The compiler is the shaderc C API loaded at run time from shaderc_shared.dll
 // (.so / .dylib elsewhere): no link-time dependency, no Vulkan SDK needed on the

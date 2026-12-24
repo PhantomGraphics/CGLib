@@ -1,5 +1,5 @@
 #pragma once
-// Mesh edit session state and the argument parsing around it (docs/todo/PLAN_phantomstudio_mesh_editing.md Phase 2).
+// Mesh edit session state and the argument parsing around it.
 // Pure data and string handling: no scene types, no JSON, no command framework, so a command layer only routes and the
 // rules live (and are unit-tested) here.
 #include "MeshEditOperations.h"

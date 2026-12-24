@@ -76,7 +76,7 @@ struct NodeLayout {
 
 struct Graph;
 
-// Node groups (docs/todo/PLAN_geometry_node.md Phase 6). A group is a named sub-graph with an explicit interface; a
+// Node groups. A group is a named sub-graph with an explicit interface; a
 // "Group:<name>" node in the graph evaluates it like a function. The definition is plain data stored in the owning
 // Graph's library (Graph::groups) and is immutable once made: the inner graph's GroupInput node provides the interface
 // inputs as outputs, its GroupOutput node collects the interface outputs, and its Group nodes refer to the same

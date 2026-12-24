@@ -2,7 +2,7 @@
 
 // Compiling one shader graph end to end: graph -> GLSL -> (when the runtime compiler is available) SPIR-V of the mesh
 // surface fragment, with the diagnostics of every stage mapped back to graph nodes. Moved from PhantomStudio's
-// ShaderGraphAdapter (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 4). CPU-only; the runtime compiler is
+// ShaderGraphAdapter. CPU-only; the runtime compiler is
 // shaderc_shared loaded at run time, so builds and machines without it still get GLSL and diagnostics.
 
 #include <cstdint>

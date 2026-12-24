@@ -1,4 +1,4 @@
-# CGLib public-header classification and consumer usage (PLAN_cglib_refactoring Phase 0)
+# CGLib public-header classification and consumer usage
 
 Generated 2026-10-05 by `python tools/header_usage.py` (static `#include` analysis of CGLib,
 Phantom/Physics, Phantom/PointCloud, Phantom/RayTracer and every CGApp sub-project; ThirdParty

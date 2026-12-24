@@ -21,7 +21,7 @@ namespace Phantom::Volume {
 
 /**
  * @brief Point-based volume rendering (PBVR) of the same density / sun-transmittance grids that
- * VolumeRaymarchGpu marches (docs/todo/SPEC_volume_raymarch.md). Each ensemble draws opaque discs
+ * VolumeRaymarchGpu marches. Each ensemble draws opaque discs
  * with a Poisson count per cell so that sigma = n * a / V; the mean of the ensembles converges to
  * the raymarch's premultiplied (L, 1 - T). Order independent: opaque + depth test only.
  *

@@ -9,7 +9,7 @@
 #include <string>
 #include <utility>
 
-// Primitive generators, mirror and validate moved from PhantomStudio (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 2).
+// Primitive generators, mirror and validate moved from PhantomStudio.
 using namespace Phantom::Graphics;
 
 namespace {

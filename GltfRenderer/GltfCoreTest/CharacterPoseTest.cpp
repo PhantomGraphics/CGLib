@@ -9,7 +9,7 @@
 #include <cmath>
 #include <memory>
 
-// Character pose evaluation, moved from PhantomStudio (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 3).
+// Character pose evaluation, moved from PhantomStudio.
 using namespace Phantom::Gltf;
 using namespace Phantom::Animation;
 

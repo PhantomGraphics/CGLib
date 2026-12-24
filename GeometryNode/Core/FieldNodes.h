@@ -1,6 +1,6 @@
 #pragma once
 
-// Field nodes (docs/todo/PLAN_geometry_node.md Phase 4), registered by NodeRegistry::builtin().
+// Field nodes, registered by NodeRegistry::builtin().
 //
 //   Sources    Position, Index, Random Value (seeded, see Field.h), Float Field, Vector Field
 //   Math       Add, Subtract, Multiply, Divide, Minimum, Maximum  (-> Float field)

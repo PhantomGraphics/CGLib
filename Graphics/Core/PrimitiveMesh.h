@@ -1,6 +1,6 @@
 #pragma once
 // Primitive mesh generators, mirror and winding / degenerate-triangle validation on the CPU mesh (MeshData).
-// Moved from PhantomStudio's PrimitiveBuilder (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 2); behaviour is
+// Moved from PhantomStudio's PrimitiveBuilder; behaviour is
 // unchanged. Every mesh is counter-clockwise seen from outside (the cross product follows the declared normals).
 #include "MeshData.h"
 

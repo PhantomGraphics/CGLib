@@ -5,7 +5,7 @@
 
 namespace Phantom::Editor {
 
-// Input notation (docs/todo/PLAN_universe_command_ui.md §4.1):
+// Input notation:
 //   key.W  key.Space  key.F5                 keys
 //   ctrl+key.S  shift+key.W                  modifiers (ctrl / shift / alt / super)
 //   mouse.left  mouse.right  mouse.middle    buttons (press)

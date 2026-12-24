@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Public-header classification and consumer usage table (PLAN_cglib_refactoring Phase 0).
+"""Public-header classification and consumer usage table.
 
 Usage: python tools/header_usage.py [--md] [--list <Module>]
 

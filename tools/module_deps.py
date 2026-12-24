@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Module dependency table from #include directives (PLAN_cglib_refactoring Phase 0).
+"""Module dependency table from #include directives.
 
 Usage: python tools/module_deps.py [--external]
 Prints, per top-level CGLib module, which other CGLib modules its non-test sources include

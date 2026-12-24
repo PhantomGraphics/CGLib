@@ -1,4 +1,4 @@
-# External-consumer check for the installed CGLib package (PLAN_cglib_refactoring Phase 2).
+# External-consumer check for the installed CGLib package.
 # Configured against an install prefix only -- it must not reach the CGLib source tree:
 #   cmake -S tests/install_consumer -B <dir> -DCMAKE_PREFIX_PATH=<install prefix>
 # tests/run_install_consumer.ps1 drives install -> move -> configure/build/run.

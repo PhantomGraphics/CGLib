@@ -6,7 +6,7 @@
 #include <cmath>
 #include <limits>
 
-// Track data and math moved from PhantomStudio (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 1).
+// Track data and math moved from PhantomStudio.
 using namespace Phantom::Animation;
 
 namespace {

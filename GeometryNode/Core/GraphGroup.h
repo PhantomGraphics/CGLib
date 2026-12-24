@@ -1,6 +1,6 @@
 #pragma once
 
-// Node groups (docs/todo/PLAN_geometry_node.md Phase 6). A group is a named, immutable sub-graph with an interface,
+// Node groups. A group is a named, immutable sub-graph with an interface,
 // stored in the owning graph's library (Graph::groups). A node of type "Group:<name>" evaluates the sub-graph like a
 // function: its inputs become the outputs of the inner GroupInput node, and the inner GroupOutput node's inputs become
 // its outputs. Groups can use other groups of the same library (nesting depth is limited, so a cycle fails with a

@@ -1,6 +1,6 @@
 #pragma once
 // CPU mesh type shared by the primitive generators, the mesh-edit conversions and the renderers
-// (moved from PhantomStudio, docs/todo/PLAN_phantomstudio_library_extraction.md Phase 2). No Vulkan dependency.
+// (moved from PhantomStudio). No Vulkan dependency.
 #include <cstddef>
 #include <cstdint>
 #include <vector>

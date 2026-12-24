@@ -1,4 +1,4 @@
-# Third-party dependencies (PLAN_cglib_refactoring Phase 2)
+# Third-party dependencies
 
 All dependencies are vendored in the repository; nothing is fetched at configure time except
 GoogleTest (tests only, pinned v1.15.2, never installed). CGLib itself is MIT (`LICENSE`).

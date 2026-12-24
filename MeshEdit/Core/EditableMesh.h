@@ -1,5 +1,5 @@
 #pragma once
-// EditableMesh: the editing master of a mesh (docs/todo/PLAN_phantomstudio_mesh_editing.md section 3.2).
+// EditableMesh: the editing master of a mesh.
 //
 // Unlike a render mesh (vertices + triangles), this keeps LOGICAL topology: shared vertices, polygon
 // faces (triangles / quads) and per-corner attributes (UV, optional normal). A box is 8 vertices / 12 edges /

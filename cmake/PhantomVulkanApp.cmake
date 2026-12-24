@@ -371,7 +371,7 @@ endfunction()
 # used to duplicate this as GSViewVolumeCore/GSViewVolumeRenderer).
 # ---------------------------------------------------------------------------
 
-# GPU single-scattering raymarcher over a 3D density image (docs/todo/SPEC_volume_raymarch.md).
+# GPU single-scattering raymarcher over a 3D density image.
 # Shaders (.spv committed) live in Volume/VolumeRaymarch/shaders; callers load them with loadSPVRepo().
 function(phantom_add_volumeraymarch_core)
     if(TARGET VolumeRaymarch)

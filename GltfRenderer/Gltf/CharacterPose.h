@@ -1,6 +1,6 @@
 #pragma once
 // Pose of an imported character (a GltfDocument) at a scene time: the ONE place that combines the imported clip with the
-// hand-authored bone / morph data. Moved from PhantomStudio (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 3);
+// hand-authored bone / morph data. Moved from PhantomStudio;
 // the inputs are explicit (no scene object), so the viewport renderer, the OBJ/STL pose baker and the glTF exporter share it.
 //
 // Composition order

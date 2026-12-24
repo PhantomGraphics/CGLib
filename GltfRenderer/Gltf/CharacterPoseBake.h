@@ -1,7 +1,7 @@
 #pragma once
 // CPU bake of a character's pose into static meshes: linear-blend skinning (JOINTS_0 / WEIGHTS_0) of the skin matrices from
-// CharacterPose.h, plus morph targets with the same weights as the viewport. Moved from PhantomStudio's CharacterPoseBaker
-// (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 3). Used for OBJ / STL "bake current pose" export, since neither
+// CharacterPose.h, plus morph targets with the same weights as the viewport. Moved from PhantomStudio's CharacterPoseBaker.
+// Used for OBJ / STL "bake current pose" export, since neither
 // format has a skinning concept.
 #include "CharacterPose.h"
 #include "../../Graphics/Core/MeshData.h"

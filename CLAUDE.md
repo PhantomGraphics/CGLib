@@ -58,7 +58,7 @@ MSVC ランタイムは Debug `/MDd`、その他 `/MD`。オフラインでは
 主なターゲット: `MathCore`, `MathTest`, `GraphicsCore`, `GraphicsTest`, `NumericsCore`,
 `SpaceCore`, `FileCore`, `AnimationCore`（トラック・補間・キー編集 `AnimationTrack` を含む）, `VolumeCore`,
 `GltfCore`（`Phantom::Gltf` -- CPU 専用の glTF 評価: アクセサ/ノード変換/アニメーション・モーフ評価と、キャラクター姿勢 `CharacterPose`・CPU ベイク `CharacterPoseBake`。Vulkan 非依存。ヘッダーは `GltfRenderer/Gltf/`、テストは `GltfRenderer/GltfCoreTest`。`GltfRendererCore` はこれにリンクする）,
-`GeometryNodeCore`（`Phantom::GeometryNode` -- ノードグラフの CPU 評価、Field/属性 domain/seed 契約を含む、`docs/todo/PLAN_geometry_node.md`）, `GeometryNodeTest`,
+`GeometryNodeCore`（`Phantom::GeometryNode` -- ノードグラフの CPU 評価、Field/属性 domain/seed 契約を含む）, `GeometryNodeTest`,
 `MeshEditCore`（`Phantom::MeshEdit` -- ポリゴンメッシュ編集: 永続 id を持つ論理トポロジ `EditableMesh`、押し出し/Inset/ベベル/ループカット/結合/削除/シェーディング、Mirror・Subdivision モディファイア、画面空間ピッキング、編集選択ステート。CPU のみ、Vulkan/シーン/描画メッシュ型に非依存）, `MeshEditTest`,
 `PBRCore`（`Phantom::PBR` -- 描画に依存しない PBR シェーディングの共通部品。Phase 1: ライト記述 `Light`・ビューポートのライト UBO ブロック `LightBlock`/`packLights`。Phase 2: glTF 側への変換 `GltfLight.h`（`toLightEntry`・`toGltfPunctual`、ヘッダのみ。`LightEntry` は `GltfRenderer/Renderer/LightEntry.h` へ切り出し済みで Vulkan 非依存）。Phase 4: ビューポートのライト GLSL を `PBR/Shaders/` に集約（`light_block_members.glsl` = UBO メンバー宣言、`light_eval.glsl` = `shadowVisibility`/`evalLight`/`lightIrradiance`）。glslc は `#include`（PhantomStudio `cgstudio.frag`、`-I` で `PBR/Shaders`）、実行時組み立ての ShaderGraph `SurfaceFragment.cpp` は PBRCore が configure 時に生成する `PBR/LightGlslSource.h`（`kLightBlockMembersGlsl`/`kLightEvalGlsl`）で同じ文面を埋め込む。`GlslSyncTest` が GLSL のメンバー順・配列長を `LightBlock` と照合する。Phase 3: シャドウ設定 `Shadow.h`（`pickShadowCaster`・`computeShadowSetup` = 平行光の正射影 / スポットの透視、`setBlockShadow`）。RayTracer の `RtLight` への変換は RayTracer 側の `RayTracer/PBRLight.h`（CGLib は RayTracer に依存しない向き）。GLSL 側の宣言（PhantomStudio `cgstudio.frag`・ShaderGraph `SurfaceFragment.cpp`）は `LightBlock` と同じ順・同じ並びで保つ。以降のフェーズでシャドウ行列・他レンダラ用ライト型への変換・共有 GLSL を追加）, `PBRTest`,
 `AssetCore`, `AssetCoreTest`, `SceneRuntimeCore`, `SceneRuntimeTest`, `PugixmlCore`,
@@ -161,7 +161,7 @@ Viewport/scissor は dynamic state なので `PipelineConfig` に含めない。
 
 ## リファクタリング関連ドキュメント
 
-計画: ルートの `docs/todo/PLAN_cglib_refactoring.md`（実施記録つき）。成果物は `docs/` 配下:
+成果物は `docs/` 配下:
 `baseline-2026-10-05.md`（テスト・ターゲット基準）、`header-usage-2026-10-05.md`（公開ヘッダー利用表）、
 `third-party.md`（依存の分類・ライセンス）、`vulkan-ownership.md`（VulkanGraphics の所有権表）、
 `scene-usage-2026-10-06.md`（Scene/SceneRuntime 利用表）、`ui-widgets-ownership.md`（UIWidgets の非所有規約）、

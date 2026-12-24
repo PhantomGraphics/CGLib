@@ -1,6 +1,6 @@
 #pragma once
 // Conversions between the render mesh (Graphics::MeshData) and EditableMesh.
-// Moved from PhantomStudio (docs/todo/PLAN_phantomstudio_library_extraction.md Phase 2).
+// Moved from PhantomStudio.
 #include "EditableMesh.h"
 #include "../../Graphics/Core/MeshData.h"
 
