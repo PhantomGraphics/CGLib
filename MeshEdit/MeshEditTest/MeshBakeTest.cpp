@@ -173,3 +173,16 @@ TEST(MeshBakerTest, RefusesUnusableInput) {
 	EXPECT_TRUE(noHigh.setLow(plane().surface(), &error));
 	EXPECT_FALSE(noHigh.prepare(small(), &error));
 }
+
+// The glTF convention: +Y of a normal map points to the top of the image, that is toward decreasing V.
+TEST(MeshTangentsTest, BitangentPointsTowardDecreasingV) {
+	// A triangle in the XY plane whose V grows toward -Y (image upright when seen from +Z), then its mirror image.
+	const std::vector<glm::vec3> p{ {0, 0, 0}, {1, 0, 0}, {0, 1, 0} }, n(3, glm::vec3(0, 0, 1));
+	const std::vector<uint32_t> indices{ 0, 1, 2 };
+	for (const float flip : { 1.f, -1.f }) {
+		const std::vector<glm::vec2> uv{ {0, flip}, {1, flip}, {0, 0} };
+		const auto t = Phantom::MeshEdit::meshTangents(p, n, uv, indices.data(), 3);
+		const glm::vec3 bitangent = glm::cross(n[0], glm::vec3(t[0])) * t[0].w;
+		EXPECT_NEAR(bitangent.y, flip, 1e-5f);
+	}
+}
