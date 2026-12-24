@@ -186,3 +186,33 @@ TEST(MeshTangentsTest, BitangentPointsTowardDecreasingV) {
 		EXPECT_NEAR(bitangent.y, flip, 1e-5f);
 	}
 }
+
+TEST(MeshBake, BakesThePositionOfTheLowAndTheNormalOfTheHighSurface) {
+	const Mesh low = plane(), high = plane(0.1f, 0.f);
+	BakeSettings settings = small();
+	settings.normal = settings.ambientOcclusion = false;
+	settings.position = settings.objectNormal = true;
+	MeshBaker baker;
+	std::string error;
+	ASSERT_TRUE(baker.setLow(low.surface(), &error)) << error;
+	ASSERT_TRUE(baker.addHigh(high.surface(), &error)) << error;
+	ASSERT_TRUE(baker.prepare(settings, &error)) << error;
+	ASSERT_TRUE(baker.bakeRows(0, settings.size, &error)) << error;
+	std::vector<uint16_t> position, normal;
+	ASSERT_TRUE(baker.resolve16(position, normal, &error)) << error;
+	EXPECT_EQ(baker.positionRange(), 1.f);
+	// Pixel (16, 16): u = v = 16.5/32, so x = z = (u - 0.1) / 0.4 - 1.
+	const size_t at = (16 * 32 + 16) * 4;
+	const float expected = (16.5f / 32 - 0.1f) / 0.4f - 1;
+	auto value = [](uint16_t v) { return v / 65535.f * 2 - 1; };
+	EXPECT_NEAR(value(position[at]), expected, 1e-3f);
+	EXPECT_NEAR(value(position[at + 1]), 0.f, 1e-3f);
+	EXPECT_NEAR(value(position[at + 2]), expected, 1e-3f);
+	const glm::vec3 tilted = glm::normalize(glm::vec3(-0.1f, 1, 0));
+	EXPECT_NEAR(value(normal[at]), tilted.x, 1e-3f);
+	EXPECT_NEAR(value(normal[at + 1]), tilted.y, 1e-3f);
+
+	settings.positionRange = 0.5f;
+	EXPECT_FALSE(baker.prepare(settings, &error));
+	EXPECT_NE(error.find("position range"), std::string::npos) << error;
+}

@@ -110,3 +110,21 @@ escaped points interpolate first/second by iterations/limit. No smooth coloring 
 New settings serialize only for the corresponding node type. Preview cache comparisons
 include all new settings. Cancellation is checked per row and every 64 escape iterations;
 failed or cancelled work cannot publish pixels or advance the cache.
+
+## Recipe version 8: images and positions in space
+
+Six node types work on baked maps, so that patterns have no seams at UV borders. An `image` node reads a PNG
+(8 or 16 bit) and normally holds a baked position map; the other nodes take its RGB as a point in space.
+Their settings are stored in an object named after the type.
+
+| Type | Inputs | Settings | Result |
+|---|---|---|---|
+| image | none | `path`, `range`, `srgb` | The image, sampled bilinearly. `range` > 0 maps stored 0..1 to -range..range |
+| noise3d | position | `frequency`, `mode`, `octaves`, `lacunarity`, `gain`, `ridge_offset`, `ridge_feedback` | Perlin fractal at `position * frequency`, mixed from `first` to `second` |
+| cells3d | position | `frequency`, `mode`, `jitter` | Worley cells: mode 0 distance to the centre, 1 distance to the border, 2 a value per cell |
+| remap | value | `channel`, `low`, `high`, `smooth` | `first` at `low`, `second` at `high` |
+| ramp | value | `channel`, `stops` (2..16 of `position`, `color`) | Gradient with several stops |
+| ellipsoid | position | `center`, `radius`, `softness`, `mirror_z` | `second` inside, `first` outside |
+
+`image.path` is relative to the recipe's directory, uses forward slashes and may not contain `..`.
+`load()` sets `Recipe::baseDirectory`, which is not part of the document.

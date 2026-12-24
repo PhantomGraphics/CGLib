@@ -12,6 +12,7 @@
 #include <thread>
 #include <nlohmann/json.hpp>
 #include "../Graphics/Core/ImageCodec.h"
+#include <limits>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -38,7 +39,9 @@ const std::vector<NodeInfo>& catalog() {
         {NodeType::Mandelbrot,"mandelbrot",0},{NodeType::Julia,"julia",0},
         {NodeType::HeightOutput,"height_output",1},{NodeType::OcclusionOutput,"occlusion_output",1},
         {NodeType::RoughnessOutput,"roughness_output",1},{NodeType::MetallicOutput,"metallic_output",1},
-        {NodeType::Stripe,"stripe",0},{NodeType::Sun,"sun",1},{NodeType::Stars,"stars",1}};
+        {NodeType::Stripe,"stripe",0},{NodeType::Sun,"sun",1},{NodeType::Stars,"stars",1},
+        {NodeType::Image,"image",0},{NodeType::Noise3D,"noise3d",1},{NodeType::Cells3D,"cells3d",1},
+        {NodeType::Remap,"remap",1},{NodeType::Ramp,"ramp",1},{NodeType::Ellipsoid,"ellipsoid",1}};
     return items;
 }
 static const NodeInfo* info(NodeType type) {
@@ -53,13 +56,54 @@ static bool bounded(double v) { return std::isfinite(v) && std::abs(v)<=1000000;
 static bool procedural(NodeType t) { return t==NodeType::Perlin || t==NodeType::Mandelbrot || t==NodeType::Julia; }
 static bool scalarOutput(NodeType t) { return t==NodeType::HeightOutput || t==NodeType::OcclusionOutput || t==NodeType::RoughnessOutput || t==NodeType::MetallicOutput; }
 static bool terminal(NodeType t) { return t==NodeType::BaseColor || scalarOutput(t); }
+static bool spatial(NodeType t) { return t>=NodeType::Image && t<=NodeType::Ellipsoid; }
+// A portable path inside the recipe's directory: relative, forward slashes, no drive and no "..".
+static bool containedPath(const std::string& path) {
+    if (path.empty() || path.size()>512 || path.front()=='/' || path.find('\\')!=std::string::npos || path.find(':')!=std::string::npos) return false;
+    std::istringstream parts(path);
+    for (std::string part; std::getline(parts,part,'/');) if (part.empty() || part=="." || part=="..") return false;
+    return path.back()!='/';
+}
+static const char* spatialProblem(const Node& node) {
+    const auto& s=node.spatial;
+    switch (node.type) {
+    case NodeType::Image:
+        if (!containedPath(s.path)) return "Image path must be relative to the recipe, with forward slashes and no '..'";
+        if (!(s.range>=0 && bounded(s.range))) return "Invalid image range";
+        break;
+    case NodeType::Noise3D:
+        if (!(s.frequency>0 && bounded(s.frequency))) return "Invalid frequency";
+        if (!Math::Noise::validateFractalSettings(fractalSettings(node.noise))) return "Invalid noise3d settings";
+        break;
+    case NodeType::Cells3D:
+        if (!(s.frequency>0 && bounded(s.frequency)) || s.cellMode>2 || !(s.jitter>=0 && s.jitter<=1)) return "Invalid cells3d settings";
+        break;
+    case NodeType::Remap:
+        if (s.channel>2 || !bounded(s.low) || !bounded(s.high) || s.low==s.high) return "Invalid remap settings";
+        break;
+    case NodeType::Ramp:
+        if (s.channel>2 || s.stops.size()<2 || s.stops.size()>16) return "A ramp needs 2..16 stops";
+        for (size_t i=0;i<s.stops.size();++i) {
+            if (!bounded(s.stops[i].position) || (i && !(s.stops[i].position>s.stops[i-1].position))) return "Ramp positions must ascend";
+            for (size_t k=0;k<3;++k) if (!validHdrChannel(s.stops[i].color[k])) return "Invalid ramp colour";
+            if (!(s.stops[i].color[3]>=0 && s.stops[i].color[3]<=1)) return "Invalid ramp alpha";
+        }
+        break;
+    case NodeType::Ellipsoid:
+        for (size_t k=0;k<3;++k) if (!bounded(s.center[k]) || !(s.radius[k]>0 && bounded(s.radius[k]))) return "Invalid ellipsoid";
+        if (!(s.softness>=0 && s.softness<=1)) return "Invalid ellipsoid softness";
+        break;
+    default: break;
+    }
+    return nullptr;
+}
 struct Graph {
     std::map<std::string, size_t> ids;
     std::vector<std::vector<size_t>> inputs;
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 7 || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
+    if (r.formatVersion < 1 || r.formatVersion > 8 || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
     if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
         return fail(d,"Legacy resolution must be square: 512, 1024, 2048 or 4096");
     if (!r.resolution || r.resolution > 4096 || r.imageHeight() > 4096)
@@ -100,6 +144,10 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
                 !(s.bandWidth>0 && s.bandWidth<=90) || !std::isfinite(s.bandLongitude) || std::abs(s.bandLongitude)>3600 ||
                 !std::isfinite(s.bandLatitude) || std::abs(s.bandLatitude)>90)
                 return fail(d,"Invalid star field settings");
+        }
+        if (spatial(node.type)) {
+            if (r.formatVersion<8) return fail(d,"Image and spatial nodes require recipe version 8");
+            if (const char* problem=spatialProblem(node)) return fail(d,problem);
         }
         if (node.type != NodeType::Paint && !node.strokes.empty()) return fail(d,"Strokes require a paint node");
         if (procedural(node.type) && r.formatVersion<3) return fail(d,"Procedural nodes require recipe version 3");
@@ -356,6 +404,42 @@ static bool rasterStars(const Node& node, unsigned width, unsigned height, Image
     }
     return true;
 }
+struct Source { unsigned width=0, height=0; std::vector<Color> pixels; };
+static bool loadSource(const Node& node, const std::filesystem::path& base, Source& out, std::string& d) {
+    const auto file=base/std::filesystem::path(std::u8string(node.spatial.path.begin(),node.spatial.path.end()));
+    const auto image=Graphics::readRgba16(file);
+    if (!image) { d="Cannot read image: "+node.spatial.path; return false; }
+    if (image->width>8192 || image->height>8192) return fail(d,"Images may be at most 8192 pixels wide and high");
+    out.width=unsigned(image->width); out.height=unsigned(image->height);
+    out.pixels.resize(size_t(out.width)*out.height);
+    const float range=node.spatial.range;
+    for (size_t i=0;i<out.pixels.size();++i) for (size_t k=0;k<4;++k) {
+        float v=image->pixels[i*4+k]/65535.0f;
+        if (k<3 && node.spatial.srgb) v=v<=0.04045f ? v/12.92f : std::pow((v+0.055f)/1.055f,2.4f);
+        if (k<3 && range>0) v=(v*2-1)*range;
+        out.pixels[i][k]=v;
+    }
+    return true;
+}
+static Color sampleSource(const Source& s, float u, float v) {
+    const float x=std::clamp(u*s.width-0.5f,0.0f,float(s.width-1)), y=std::clamp(v*s.height-0.5f,0.0f,float(s.height-1));
+    const unsigned x0=unsigned(x), y0=unsigned(y), x1=std::min(x0+1,s.width-1), y1=std::min(y0+1,s.height-1);
+    const auto at=[&](unsigned a,unsigned b) { return s.pixels[size_t(b)*s.width+a]; };
+    return mix(mix(at(x0,y0),at(x1,y0),x-x0),mix(at(x0,y1),at(x1,y1),x-x0),y-y0);
+}
+// Worley cells over the unit lattice: returns the two nearest distances and a value of the nearest cell.
+static void cells(const std::array<float,3>& p, uint32_t seed, float jitter, float& first, float& second, float& value) {
+    const int cx=int(std::floor(p[0])), cy=int(std::floor(p[1])), cz=int(std::floor(p[2]));
+    first=second=std::numeric_limits<float>::max(); value=0;
+    for (int z=cz-1;z<=cz+1;++z) for (int y=cy-1;y<=cy+1;++y) for (int x=cx-1;x<=cx+1;++x) {
+        uint32_t h=hash(seed ^ hash(uint32_t(x)) ^ hash(hash(uint32_t(y))+0x9e3779b9u) ^ hash(hash(uint32_t(z))+0x85ebca6bu));
+        auto next=[&] { h=hash(h+0x9e3779b9u); return float(h>>8)/16777216.0f; };
+        const float dx=x+0.5f+(next()-0.5f)*jitter-p[0], dy=y+0.5f+(next()-0.5f)*jitter-p[1], dz=z+0.5f+(next()-0.5f)*jitter-p[2];
+        const float distance=std::sqrt(dx*dx+dy*dy+dz*dz);
+        if (distance<first) { second=first; first=distance; value=next(); }
+        else if (distance<second) second=distance;
+    }
+}
 static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool blueFirst, std::string& d, const std::atomic_bool* cancel,
     const std::vector<Image>* prepared=nullptr,const Region* region=nullptr,std::vector<Image>* retain=nullptr) {
     Graph g; if (!prepare(r,g,d)) return false;
@@ -370,7 +454,12 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
             if (!rasterStars(r.nodes[n],width,height,generated[n],d,cancel)) return false;
     }
     std::vector<std::optional<Math::Noise::PerlinNoise>> noises(r.nodes.size());
-    for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Perlin) noises[n].emplace(r.nodes[n].seed);
+    for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Perlin || r.nodes[n].type==NodeType::Noise3D) noises[n].emplace(r.nodes[n].seed);
+    std::vector<Source> sources(r.nodes.size());
+    for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Image) {
+        if (cancel && cancel->load()) return fail(d,"Evaluation cancelled");
+        if (!loadSource(r.nodes[n],r.baseDirectory,sources[n],d)) return false;
+    }
     std::atomic_bool failed=false;
     const auto& paint=prepared ? *prepared : generated;
     struct Projection {
@@ -494,6 +583,50 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                     c[3]=std::max(c[3],coverage);
                     break;
                 }
+                case NodeType::Image: c=sampleSource(sources[n],u,v); break;
+                case NodeType::Noise3D: {
+                    const auto& p=values[in[0]];
+                    const float frequency=node.spatial.frequency;
+                    auto value=Math::Noise::evaluateFractal([&](float f) {
+                        return noises[n]->sample3D(p[0]*frequency*f,p[1]*frequency*f,p[2]*frequency*f);
+                    },fractalSettings(node.noise));
+                    if (!value) { failed=true; return; }
+                    float t=*value;
+                    if (node.noise.mode<=1) t=0.5f*t+0.5f;
+                    c=mix(node.first,node.second,std::clamp(t,0.0f,1.0f)); break;
+                }
+                case NodeType::Cells3D: {
+                    const auto& s=node.spatial;
+                    const auto& p=values[in[0]];
+                    float nearest, next, value;
+                    cells({p[0]*s.frequency,p[1]*s.frequency,p[2]*s.frequency},node.seed,s.jitter,nearest,next,value);
+                    const float t=s.cellMode==0 ? nearest : s.cellMode==1 ? next-nearest : value;
+                    c=mix(node.first,node.second,std::clamp(t,0.0f,1.0f)); break;
+                }
+                case NodeType::Remap: {
+                    const auto& s=node.spatial;
+                    float t=std::clamp((values[in[0]][s.channel]-s.low)/(s.high-s.low),0.0f,1.0f);
+                    if (s.smooth) t=t*t*(3-2*t);
+                    c=mix(node.first,node.second,t); break;
+                }
+                case NodeType::Ramp: {
+                    const auto& s=node.spatial;
+                    const float t=values[in[0]][s.channel];
+                    size_t i=0;
+                    while (i+2<s.stops.size() && t>s.stops[i+1].position) ++i;
+                    const float span=s.stops[i+1].position-s.stops[i].position;
+                    c=mix(s.stops[i].color,s.stops[i+1].color,std::clamp((t-s.stops[i].position)/span,0.0f,1.0f)); break;
+                }
+                case NodeType::Ellipsoid: {
+                    const auto& s=node.spatial;
+                    auto p=values[in[0]];
+                    auto center=s.center;
+                    if (s.mirrorZ) { p[2]=std::abs(p[2]); center[2]=std::abs(center[2]); }
+                    float sum=0;
+                    for (size_t k=0;k<3;++k) { const float q=(p[k]-center[k])/s.radius[k]; sum+=q*q; }
+                    // 1 inside, 0 outside: the first colour is the outside.
+                    c=mix(node.first,node.second,1-smoothRamp(1-s.softness*0.5f,1+s.softness*0.5f,std::sqrt(sum))); break;
+                }
                 }
                 values[n]=c;
             }
@@ -530,7 +663,7 @@ static bool sameStroke(const Stroke& a,const Stroke& b) {
     return a.color==b.color && a.radius==b.radius && a.strength==b.strength && a.hardness==b.hardness && a.erase==b.erase && a.radiusV==b.radiusV && a.wrapU==b.wrapU && a.wrapV==b.wrapV && a.samples==b.samples;
 }
 static bool appendOnly(const Recipe& a,const Recipe& b) {
-    if (a.formatVersion!=b.formatVersion || a.evaluatorVersion!=b.evaluatorVersion || a.resolution!=b.resolution || a.imageHeight()!=b.imageHeight() || a.output!=b.output ||
+    if (a.formatVersion!=b.formatVersion || a.evaluatorVersion!=b.evaluatorVersion || a.resolution!=b.resolution || a.imageHeight()!=b.imageHeight() || a.output!=b.output || a.baseDirectory!=b.baseDirectory ||
         a.nodes.size()!=b.nodes.size() || a.connections.size()!=b.connections.size()) return false;
     for (size_t i=0;i<a.connections.size();++i) {
         const auto& x=a.connections[i]; const auto& y=b.connections[i];
@@ -539,7 +672,7 @@ static bool appendOnly(const Recipe& a,const Recipe& b) {
     for (size_t i=0;i<a.nodes.size();++i) {
         const auto& x=a.nodes[i]; const auto& y=b.nodes[i];
         if (x.id!=y.id || x.type!=y.type || x.first!=y.first || x.second!=y.second || x.seed!=y.seed || x.scale!=y.scale || x.angle!=y.angle ||
-            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.strokes.size()>y.strokes.size()) return false;
+            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.spatial!=y.spatial || x.strokes.size()>y.strokes.size()) return false;
         for (size_t k=0;k<x.strokes.size();++k) if (!sameStroke(x.strokes[k],y.strokes[k])) return false;
     }
     return true;
@@ -654,6 +787,27 @@ bool serialize(const Recipe& r, std::string& result, std::string& d) {
             v["escape"]={{"center_real",s.centerReal},{"center_imaginary",s.centerImaginary},{"width",s.width},{"iterations",s.iterations},
                 {"constant_real",s.constantReal},{"constant_imaginary",s.constantImaginary}};
         }
+        if (spatial(n.type)) {
+            const auto& s=n.spatial;
+            auto& out=v[info(n.type)->name];
+            switch (n.type) {
+            case NodeType::Image: out={{"path",s.path},{"range",s.range},{"srgb",s.srgb}}; break;
+            case NodeType::Noise3D: {
+                const auto& f=n.noise;
+                out={{"frequency",s.frequency},{"mode",f.mode},{"octaves",f.octaves},{"lacunarity",f.lacunarity},{"gain",f.gain},
+                    {"ridge_offset",f.ridgeOffset},{"ridge_feedback",f.ridgeFeedback}};
+                break;
+            }
+            case NodeType::Cells3D: out={{"frequency",s.frequency},{"mode",s.cellMode},{"jitter",s.jitter}}; break;
+            case NodeType::Remap: out={{"channel",s.channel},{"low",s.low},{"high",s.high},{"smooth",s.smooth}}; break;
+            case NodeType::Ramp: {
+                out={{"channel",s.channel},{"stops",Json::array()}};
+                for (const auto& stop:s.stops) out["stops"].push_back({{"position",stop.position},{"color",stop.color}});
+                break;
+            }
+            default: out={{"center",s.center},{"radius",s.radius},{"softness",s.softness},{"mirror_z",s.mirrorZ}}; break;
+            }
+        }
         if (n.type==NodeType::Paint) {
             v["strokes"]=Json::array();
             for (const auto& s:n.strokes) v["strokes"].push_back({{"color",s.color},{"radius",s.radius},{"strength",s.strength},
@@ -722,6 +876,32 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
                 n.escape={s.at("center_real").get<double>(),s.at("center_imaginary").get<double>(),s.at("width").get<double>(),
                     integer(s.at("iterations")),s.at("constant_real").get<double>(),s.at("constant_imaginary").get<double>()};
             }
+            if (spatial(n.type)) {
+                const auto& in=v.at(name);
+                auto& s=n.spatial;
+                switch (n.type) {
+                case NodeType::Image:
+                    s.path=in.at("path").get<std::string>(); s.range=in.at("range").get<float>(); s.srgb=in.at("srgb").get<bool>(); break;
+                case NodeType::Noise3D:
+                    s.frequency=in.at("frequency").get<float>();
+                    n.noise={integer(in.at("mode")),integer(in.at("octaves")),in.at("lacunarity").get<float>(),in.at("gain").get<float>(),
+                        in.at("ridge_offset").get<float>(),in.at("ridge_feedback").get<float>()};
+                    break;
+                case NodeType::Cells3D:
+                    s.frequency=in.at("frequency").get<float>(); s.cellMode=integer(in.at("mode")); s.jitter=in.at("jitter").get<float>(); break;
+                case NodeType::Remap:
+                    s.channel=integer(in.at("channel")); s.low=in.at("low").get<float>(); s.high=in.at("high").get<float>();
+                    s.smooth=in.at("smooth").get<bool>(); break;
+                case NodeType::Ramp:
+                    s.channel=integer(in.at("channel"));
+                    if (!in.at("stops").is_array() || in.at("stops").size()>16) return fail(d,"A ramp needs 2..16 stops");
+                    for (const auto& stop:in.at("stops")) s.stops.push_back({stop.at("position").get<float>(),stop.at("color").get<Color>()});
+                    break;
+                default:
+                    s.center=in.at("center").get<std::array<float,3>>(); s.radius=in.at("radius").get<std::array<float,3>>();
+                    s.softness=in.at("softness").get<float>(); s.mirrorZ=in.at("mirror_z").get<bool>(); break;
+                }
+            }
             if (v.contains("strokes")) {
                 if (!v.at("strokes").is_array()) return fail(d,"Invalid strokes");
                 for (const auto& item:v.at("strokes")) {
@@ -755,7 +935,9 @@ bool save(const std::filesystem::path& path, const Recipe& r, std::string& d) {
 bool load(const std::filesystem::path& path, Recipe& r, std::string& d) {
     std::ifstream f(path,std::ios::binary); if (!f) return fail(d,"Cannot open recipe");
     std::ostringstream text; text<<f.rdbuf(); if (f.bad()) return fail(d,"Cannot read recipe");
-    return deserialize(text.str(),r,d);
+    if (!deserialize(text.str(),r,d)) return false;
+    r.baseDirectory=path.parent_path();
+    return true;
 }
 bool writePng(const std::filesystem::path& path, const Image& image, std::string& d) {
     if (!image.width || image.width>4096 || !image.height || image.height>4096 || image.pixels.size()!=size_t(image.width)*image.height) return fail(d,"Invalid image");

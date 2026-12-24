@@ -10,7 +10,8 @@
 namespace Phantom::Texture {
 using Color = std::array<float, 4>; // Straight alpha, linear RGB.
 enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia,
-    HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe, Sun, Stars };
+    HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe, Sun, Stars,
+    Image, Noise3D, Cells3D, Remap, Ramp, Ellipsoid };
 enum class NoiseMapping : unsigned { Plane, WrapU, Sphere };
 struct SunSettings {
     float longitude = 0, latitude = 30, radius = 0.5f, glow = 2, intensity = 20;
@@ -40,6 +41,29 @@ struct EscapeSettings {
     double constantReal = -0.8, constantImaginary = 0.156;
     bool operator==(const EscapeSettings&) const = default;
 };
+struct RampStop {
+    float position = 0;
+    Color color{0, 0, 0, 1};
+    bool operator==(const RampStop&) const = default;
+};
+// Parameters of the nodes that work on images and on positions in space (recipe version 8). A position is the RGB of
+// the input, normally an image node reading a baked position map, so that patterns have no seams at UV borders.
+struct SpatialSettings {
+    std::string path;              // image: relative to the recipe, forward slashes, no "..".
+    float range = 0;               // image: 0 reads the stored values; above 0 maps 0..1 to -range..range.
+    bool srgb = false;             // image: decode sRGB (colour images). Data maps stay as stored.
+    float frequency = 1;           // noise3d, cells3d: cells per unit of position.
+    unsigned cellMode = 0;         // cells3d: 0 distance to the nearest centre, 1 distance to the cell border, 2 a value per cell.
+    float jitter = 1;              // cells3d: 0 puts the centres on a lattice, 1 anywhere in their cube.
+    unsigned channel = 0;          // remap, ramp: which of R, G, B of the input is used.
+    float low = 0, high = 1;       // remap: the input values that give the first and the second colour; low may exceed high.
+    bool smooth = false;           // remap: smoothstep instead of linear.
+    std::vector<RampStop> stops;   // ramp: 2..16, positions ascending.
+    std::array<float, 3> center{0, 0, 0}, radius{1, 1, 1}; // ellipsoid.
+    float softness = 0.25f;        // ellipsoid: width of the soft border as a fraction of the radius.
+    bool mirrorZ = false;          // ellipsoid: also at -center.z (both sides of a symmetric body).
+    bool operator==(const SpatialSettings&) const = default;
+};
 struct Stroke {
     Color color{1, 0, 0, 1};
     float radius = 0.025f, strength = 1, hardness = 0.8f;
@@ -62,6 +86,7 @@ struct Node {
     StarSettings stars;
     NoiseSettings noise;
     EscapeSettings escape;
+    SpatialSettings spatial;
     float x = 0, y = 0; // Editor placement, not evaluation coordinates.
     std::vector<Stroke> strokes;
 };
@@ -73,6 +98,8 @@ struct Recipe {
     std::string output;
     unsigned height = 0; // Zero uses the legacy square size.
     unsigned imageHeight() const { return height ? height : resolution; }
+    // Where image nodes look for their files. Not part of the document; load() sets it to the file's directory.
+    std::filesystem::path baseDirectory;
 };
 struct Image { unsigned width = 0, height = 0; std::vector<Color> pixels; };
 struct ByteImage { unsigned width = 0, height = 0; std::vector<uint8_t> pixels; };

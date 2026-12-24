@@ -462,3 +462,66 @@ TEST(TexturePreview, CancellationDuringWorkRollsBackCachedPaint) {
     r.nodes[0].strokes.push_back(small);
     ASSERT_TRUE(cache.evaluate(r,preview,d)); ASSERT_TRUE(evaluateSrgb8(r,expected,d,true)); EXPECT_EQ(preview.pixels,expected.pixels);
 }
+
+namespace {
+Recipe spatialRecipe(Node node, const std::filesystem::path& directory) {
+    Recipe r; r.formatVersion=r.evaluatorVersion=8; r.resolution=16; r.baseDirectory=directory;
+    Node image; image.id="position"; image.type=NodeType::Image; image.spatial.path="position.png";
+    node.id="node";
+    Node out; out.id="base"; out.type=NodeType::BaseColor;
+    r.nodes={image,node,out}; r.connections={{"position","node",0},{"node","base",0}}; r.output="base";
+    return r;
+}
+// Red runs 0..1 along U, green along V, blue is 0.
+std::filesystem::path positionImage() {
+    const auto directory=std::filesystem::temp_directory_path()/"phantom-texture-spatial";
+    std::filesystem::create_directories(directory);
+    Image image; image.width=image.height=16; image.pixels.resize(256);
+    for (unsigned y=0;y<16;++y) for (unsigned x=0;x<16;++x) image.pixels[y*16+x]={x/15.0f,y/15.0f,0,1};
+    std::vector<uint8_t> bytes;
+    for (const auto& c:image.pixels) for (float v:c) bytes.push_back(uint8_t(std::lround(v*255)));
+    std::ofstream f(directory/"position.png",std::ios::binary);
+    EXPECT_TRUE(Phantom::Graphics::writePngRgba8(f,bytes,16,16));
+    return directory;
+}
+}
+TEST(TextureSpatial, RoundTripsAndEvaluatesEveryNode) {
+    const auto directory=positionImage();
+    for (auto type : {NodeType::Noise3D,NodeType::Cells3D,NodeType::Remap,NodeType::Ramp,NodeType::Ellipsoid}) {
+        Node node; node.type=type; node.spatial.frequency=4;
+        node.spatial.stops={{0,{0,0,0,1}},{0.5f,{1,0,0,1}},{1,{1,1,1,1}}};
+        node.spatial.radius={0.5f,0.5f,0.5f};
+        const auto r=spatialRecipe(node,directory);
+        std::string d,json,again; Recipe loaded; Image image,replay;
+        ASSERT_TRUE(serialize(r,json,d))<<d;
+        ASSERT_TRUE(deserialize(json,loaded,d))<<d;
+        ASSERT_TRUE(serialize(loaded,again,d)); EXPECT_EQ(json,again);
+        loaded.baseDirectory=directory;
+        ASSERT_TRUE(evaluate(r,image,d))<<d; ASSERT_TRUE(evaluate(loaded,replay,d))<<d;
+        EXPECT_EQ(image.pixels,replay.pixels);
+    }
+}
+TEST(TextureSpatial, RemapRampAndEllipsoidReadTheImageValues) {
+    const auto directory=positionImage();
+    std::string d; Image image;
+    Node remap; remap.type=NodeType::Remap; remap.spatial.channel=1; remap.spatial.low=1; remap.spatial.high=0;
+    ASSERT_TRUE(evaluate(spatialRecipe(remap,directory),image,d))<<d;
+    EXPECT_NEAR(image.pixels[0][0],1,0.01f); EXPECT_NEAR(image.pixels[15*16][0],0,0.01f);
+    Node ramp; ramp.type=NodeType::Ramp; ramp.spatial.stops={{0,{1,0,0,1}},{1,{0,0,1,1}}};
+    ASSERT_TRUE(evaluate(spatialRecipe(ramp,directory),image,d))<<d;
+    EXPECT_NEAR(image.pixels[0][0],1,0.01f); EXPECT_NEAR(image.pixels[15][2],1,0.01f);
+    Node ellipsoid; ellipsoid.type=NodeType::Ellipsoid; ellipsoid.spatial.radius={0.4f,0.4f,0.4f};
+    ASSERT_TRUE(evaluate(spatialRecipe(ellipsoid,directory),image,d))<<d;
+    EXPECT_NEAR(image.pixels[0][0],1,0.01f); EXPECT_NEAR(image.pixels[255][0],0,0.01f);
+}
+TEST(TextureSpatial, RefusesEscapingPathsOldVersionsAndMissingImages) {
+    const auto directory=positionImage();
+    Node node; node.type=NodeType::Remap;
+    auto r=spatialRecipe(node,directory); std::string d;
+    for (const char* path : {"../position.png","/position.png","C:/position.png","a\\position.png",""}) {
+        r.nodes[0].spatial.path=path; EXPECT_FALSE(validate(r,d))<<path;
+    }
+    r.nodes[0].spatial.path="missing.png"; Image image;
+    EXPECT_TRUE(validate(r,d)); EXPECT_FALSE(evaluate(r,image,d)); EXPECT_NE(d.find("missing.png"),std::string::npos);
+    r.formatVersion=r.evaluatorVersion=7; EXPECT_FALSE(validate(r,d));
+}

@@ -136,6 +136,18 @@ std::optional<RgbaImage> readRgba8(const std::filesystem::path& path)
     return decodeRgba8(readEncodedImage(path));
 }
 
+std::optional<Rgba16Image> readRgba16(const std::filesystem::path& path)
+{
+    const auto encoded = readEncodedImage(path);
+    if (encoded.empty()) return std::nullopt;
+    int width = 0, height = 0;
+    const std::unique_ptr<stbi_us, decltype(&stbi_image_free)> pixels{
+        stbi_load_16_from_memory(encoded.data(), static_cast<int>(encoded.size()), &width, &height, nullptr, STBI_rgb_alpha), stbi_image_free};
+    if (!pixels) return std::nullopt;
+    const size_t size = static_cast<size_t>(width) * height * 4;
+    return Rgba16Image{width, height, {pixels.get(), pixels.get() + size}};
+}
+
 bool canDecodeImage(const std::filesystem::path& path)
 {
     int width = 0, height = 0;

@@ -97,7 +97,8 @@ float pixelRotation(uint32_t x, uint32_t y) {
 uint8_t unit8(float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.f, 1.f) * 255.f)); }
 
 // Grows the covered pixels outwards so that texture filtering at an island border does not pick up the background.
-void dilate(std::vector<uint8_t>& rgba, std::vector<uint8_t> covered, int size, int margin) {
+template <class Channel>
+void dilate(std::vector<Channel>& rgba, std::vector<uint8_t> covered, int size, int margin) {
 	std::vector<int> frontier;
 	for (int step = 0; step < margin; ++step) {
 		frontier.clear();
@@ -115,7 +116,7 @@ void dilate(std::vector<uint8_t>& rgba, std::vector<uint8_t> covered, int size, 
 				++n;
 			}
 			if (n == 0) continue;
-			for (int k = 0; k < 3; ++k) rgba[i * 4 + k] = static_cast<uint8_t>((sum[k] + n / 2) / n);
+			for (int k = 0; k < 3; ++k) rgba[i * 4 + k] = static_cast<Channel>((sum[k] + n / 2) / n);
 			next[i] = 1;
 			frontier.push_back(static_cast<int>(i));
 		}
@@ -137,6 +138,7 @@ struct MeshBaker::State {
 	detail::TriBvh bvh;
 	std::vector<glm::vec3> normalOut;             // tangent-space normal per pixel
 	std::vector<float> occlusionOut;
+	std::vector<glm::vec3> positionOut, objectNormalOut;
 	std::vector<uint8_t> rowDone, missed;
 	uint64_t covered = 0;
 	float front = 0.f, back = 0.f, aoDistance = 0.f, epsilon = 0.f;
@@ -200,10 +202,10 @@ bool MeshBaker::prepare(const BakeSettings& settings, std::string* error) {
 	if (!s.hasLow) return refuse(error, "there is no low surface");
 	if (s.high.indices.empty()) return refuse(error, "there is no high surface");
 	if (settings.size < 16 || settings.size > 8192) return refuse(error, "the size must be 16..8192");
-	if (!settings.normal && !settings.ambientOcclusion) return refuse(error, "no map was requested");
+	if (!settings.normal && !settings.ambientOcclusion && !settings.position && !settings.objectNormal) return refuse(error, "no map was requested");
 	if (settings.margin < 0 || settings.margin > 256) return refuse(error, "the margin must be 0..256");
 	if (settings.samples < 1 || settings.samples > 1024) return refuse(error, "the samples must be 1..1024");
-	for (float f : { settings.front, settings.back, settings.aoDistance })
+	for (float f : { settings.front, settings.back, settings.aoDistance, settings.positionRange })
 		if (!std::isfinite(f) || f < 0.f) return refuse(error, "the distances must be finite and not negative");
 
 	const Surface& low = s.low;
@@ -244,6 +246,13 @@ bool MeshBaker::prepare(const BakeSettings& settings, std::string* error) {
 	glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
 	for (const auto& p : low.position) { lo = glm::min(lo, p); hi = glm::max(hi, p); }
 	const float diagonal = glm::length(hi - lo);
+	if (settings.position) {
+		const glm::vec3 reach = glm::max(glm::abs(lo), glm::abs(hi));
+		const float needed = std::max({ reach.x, reach.y, reach.z });
+		if (settings.positionRange > 0.f && needed > settings.positionRange)
+			return refuse(error, "the low mesh reaches " + std::to_string(needed) + " from the origin, beyond the position range");
+		if (settings.positionRange <= 0.f) s.settings.positionRange = std::max(1.f, std::ceil(needed));
+	}
 	s.front = settings.front > 0.f ? settings.front : diagonal * 0.05f;
 	s.back = settings.back > 0.f ? settings.back : diagonal * 0.05f;
 	s.aoDistance = settings.aoDistance > 0.f ? settings.aoDistance : diagonal * 0.25f;
@@ -258,6 +267,8 @@ bool MeshBaker::prepare(const BakeSettings& settings, std::string* error) {
 
 	s.normalOut.assign(s.pixels.size(), glm::vec3(0.f, 0.f, 1.f));
 	s.occlusionOut.assign(s.pixels.size(), 1.f);
+	s.positionOut.assign(settings.position ? s.pixels.size() : 0, glm::vec3(0.f));
+	s.objectNormalOut.assign(settings.objectNormal ? s.pixels.size() : 0, glm::vec3(0.f, 1.f, 0.f));
 	s.rowDone.assign(size, 0);
 	s.missed.assign(s.pixels.size(), 0);
 	s.missedCount = 0;
@@ -274,6 +285,9 @@ void MeshBaker::State::pixel(int x, int y) {
 		return v[ix[0]] * px.weight.x + v[ix[1]] * px.weight.y + v[ix[2]] * px.weight.z;
 	};
 	const glm::vec3 position = mix(low.position);
+	if (settings.position) positionOut[i] = position;
+	if (settings.objectNormal) objectNormalOut[i] = glm::normalize(mix(low.normal)); // kept where the ray misses
+	if (!settings.normal && !settings.ambientOcclusion && !settings.objectNormal) return;
 	const glm::vec3 direction = glm::normalize(mix(low.rayNormal));
 
 	float distance = 0.f;
@@ -289,6 +303,7 @@ void MeshBaker::State::pixel(int x, int y) {
 	const glm::vec3 w = barycentricPoint(hit, triangle.a, triangle.b, triangle.c);
 	const uint32_t* h = high.indices.data() + static_cast<size_t>(face) * 3;
 	glm::vec3 normal = glm::normalize(high.normal[h[0]] * w.x + high.normal[h[1]] * w.y + high.normal[h[2]] * w.z);
+	if (settings.objectNormal) objectNormalOut[i] = normal;
 
 	if (settings.normal) {
 		// The shader does normalize(mat3(T, B, N) * map); solve that for the map.
@@ -341,6 +356,30 @@ bool MeshBaker::bakeRows(int first, int count, std::string* error) {
 	}
 	return true;
 }
+
+bool MeshBaker::resolve16(std::vector<uint16_t>& positionRgba, std::vector<uint16_t>& objectNormalRgba, std::string* error) const {
+	const State& s = *state_;
+	if (!s.ready) return refuse(error, "the bake is not prepared");
+	for (uint8_t done : s.rowDone) if (!done) return refuse(error, "the bake is not finished");
+	const size_t count = s.pixels.size();
+	std::vector<uint8_t> covered(count);
+	for (size_t i = 0; i < count; ++i) covered[i] = s.pixels[i].triangle != UINT32_MAX;
+	auto pack = [&](const std::vector<glm::vec3>& values, float scale) {
+		std::vector<uint16_t> out;
+		if (values.empty()) return out;
+		out.assign(count * 4, 65535);
+		for (size_t i = 0; i < count; ++i)
+			for (int k = 0; k < 3; ++k)
+				out[i * 4 + k] = static_cast<uint16_t>(std::lround(std::clamp(values[i][k] * scale + 0.5f, 0.f, 1.f) * 65535.f));
+		dilate(out, covered, s.settings.size, s.settings.margin);
+		return out;
+	};
+	positionRgba = pack(s.positionOut, s.settings.position ? 0.5f / s.settings.positionRange : 0.f);
+	objectNormalRgba = pack(s.objectNormalOut, 0.5f);
+	return true;
+}
+
+float MeshBaker::positionRange() const { return state_->ready && state_->settings.position ? state_->settings.positionRange : 0.f; }
 
 uint64_t MeshBaker::coveredPixels() const { return state_->ready ? state_->covered : 0; }
 uint64_t MeshBaker::missedPixels() const { return state_->missedCount; }

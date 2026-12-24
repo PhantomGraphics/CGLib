@@ -1,6 +1,8 @@
 #pragma once
 // Bakes the detail of high-resolution surfaces onto the UV layout of a low-resolution one: a tangent-space normal map
-// (in the basis of MeshTangents.h, i.e. the one the viewport renders with) and an ambient occlusion map.
+// (in the basis of MeshTangents.h, i.e. the one the viewport renders with) and an ambient occlusion map. It can also
+// bake where each pixel is in space (the low surface) and the world-space normal there (the high surface), as 16-bit
+// maps for texturing by position.
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -20,6 +22,9 @@ struct BakeSettings {
 	int margin = 8;           // pixels grown around every UV island
 	int samples = 32;         // occlusion rays per pixel, 1..1024
 	float aoDistance = 0.f;   // occluders farther than this do not count; 0 = 25% of the diagonal
+	bool position = false;    // RGB = world position / (2 * positionRange) + 0.5
+	bool objectNormal = false; // RGB = world normal * 0.5 + 0.5
+	float positionRange = 0.f; // 0 = the smallest whole number that holds every low coordinate
 };
 
 // One surface as the renderer takes it: 8 floats per vertex (position, normal, uv), a triangle list and the placement
@@ -51,6 +56,9 @@ public:
 
 	// RGBA8, size x size, row 0 = v 0. An unrequested map comes back empty. Fails until every row is baked.
 	bool resolve(std::vector<uint8_t>& normalRgba, std::vector<uint8_t>& occlusionRgba, std::string* error) const;
+	// The same for the 16-bit maps.
+	bool resolve16(std::vector<uint16_t>& positionRgba, std::vector<uint16_t>& objectNormalRgba, std::string* error) const;
+	float positionRange() const; // the range used by the position map, after prepare
 
 private:
 	struct State;

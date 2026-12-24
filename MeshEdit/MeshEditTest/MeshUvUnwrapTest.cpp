@@ -291,3 +291,24 @@ TEST(MeshUvUnwrap, ProjectingACurvedSurfaceNeverFoldsAFaceBackwards) {
 		EXPECT_EQ(folded, 0) << "angle " << angle << ", charts " << charts;
 	}
 }
+
+// Two sheets over one another, joined at one side: every face looks the same way, yet one projection covers itself.
+TEST(MeshUvUnwrap, ASurfacePassingOverItselfIsSplitSoThatItDoesNotOverlap) {
+	// A strip that rises along a helix for one and a quarter turns: its end lies over its start.
+	const int around = 40;
+	EditableMesh m;
+	std::vector<uint32_t> inner, outer;
+	for (int i = 0; i <= around; ++i) {
+		const float a = 2.5f * kPi * float(i) / float(around), y = 0.02f * a;
+		inner.push_back(m.addVertex(std::cos(a), y, -std::sin(a)));
+		outer.push_back(m.addVertex(2.f * std::cos(a), y, -2.f * std::sin(a)));
+	}
+	for (int i = 0; i < around; ++i)
+		m.addFace({ corner(inner[i]), corner(outer[i]), corner(outer[i + 1]), corner(inner[i + 1]) });
+	m.rebuildEdges();
+	EditableMesh out;
+	std::string error;
+	size_t charts = 0;
+	ASSERT_TRUE(unwrapFaces(m, faceIds(m), 66.f, 0.01f, out, &error, &charts)) << error;
+	EXPECT_EQ(charts, 2u);
+}

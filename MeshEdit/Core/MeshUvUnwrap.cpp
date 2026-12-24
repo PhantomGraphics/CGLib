@@ -362,6 +362,95 @@ namespace Phantom::MeshEdit {
 		}
 	}
 
+	namespace {
+		using Triangle2 = std::array<Vec2, 3>;
+
+		// Whether the interiors overlap: no edge of either triangle separates them (touching does not count).
+		bool overlaps(const Triangle2& a, const Triangle2& b, double slack) {
+			for (const Triangle2* t : { &a, &b })
+				for (int e = 0; e < 3; ++e) {
+					const Vec2& p = (*t)[e];
+					const Vec2& q = (*t)[(e + 1) % 3];
+					const Vec2 axis{ p[1] - q[1], q[0] - p[0] };
+					const double length = std::hypot(axis[0], axis[1]);
+					if (!(length > 0)) continue;
+					double lo[2] = { 1e300, 1e300 }, hi[2] = { -1e300, -1e300 };
+					for (int k = 0; k < 3; ++k) {
+						const double x = a[k][0] * axis[0] + a[k][1] * axis[1], y = b[k][0] * axis[0] + b[k][1] * axis[1];
+						lo[0] = std::min(lo[0], x); hi[0] = std::max(hi[0], x);
+						lo[1] = std::min(lo[1], y); hi[1] = std::max(hi[1], y);
+					}
+					if (std::min(hi[0], hi[1]) - std::max(lo[0], lo[1]) <= slack * length) return false;
+				}
+			return true;
+		}
+
+		// A chart whose faces all look towards its projection direction can still cover itself where the surface passes
+		// over itself (a limb in front of the body). Such a chart is divided into connected parts that do not; every part
+		// keeps the direction of the whole chart, so no face turns away.
+		void splitCovered(const EditableMesh& mesh, const std::map<uint32_t, size_t>& index, const std::map<uint32_t, Vec3>& pos,
+		                  std::map<uint32_t, std::vector<uint32_t>>& neighbours, detail::FaceChart&& chart, std::vector<detail::FaceChart>& out) {
+			const double length = std::sqrt(dot(chart.normal, chart.normal));
+			if (!(length > 1e-12) || chart.faces.size() < 2) { out.push_back(std::move(chart)); return; }
+			const Vec3 n{ chart.normal[0] / length, chart.normal[1] / length, chart.normal[2] / length };
+			const Vec3 helper = std::fabs(n[0]) < 0.9 ? Vec3{ 1, 0, 0 } : Vec3{ 0, 1, 0 };
+			Vec3 u{ helper[1] * n[2] - helper[2] * n[1], helper[2] * n[0] - helper[0] * n[2], helper[0] * n[1] - helper[1] * n[0] };
+			const double ul = std::sqrt(dot(u, u));
+			u = { u[0] / ul, u[1] / ul, u[2] / ul };
+			const Vec3 v{ n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0] };
+
+			std::map<uint32_t, std::vector<Triangle2>> triangles;
+			double area = 0;
+			size_t count = 0;
+			for (uint32_t id : chart.faces) {
+				const auto& loop = mesh.faces[index.at(id)].loop;
+				std::vector<Vec2> flat;
+				for (const auto& corner : loop) flat.push_back({ dot(pos.at(corner.vertex), u), dot(pos.at(corner.vertex), v) });
+				for (size_t i = 1; i + 1 < flat.size(); ++i) {
+					triangles[id].push_back({ flat[0], flat[i], flat[i + 1] });
+					area += 0.5 * std::fabs(cross2(flat[0], flat[i], flat[i + 1]));
+					++count;
+				}
+			}
+			const double cell = std::max(2.0 * std::sqrt(area / double(count)), 1e-9), slack = cell * 1e-5;
+			std::set<uint32_t> waiting(chart.faces.begin(), chart.faces.end());
+			while (!waiting.empty()) {
+				detail::FaceChart part;
+				part.normal = chart.normal;
+				std::map<std::pair<long long, long long>, std::vector<const Triangle2*>> grid;
+				const auto visit = [&](const Triangle2& t, const auto& call) {
+					const long long x0 = (long long)std::floor(std::min({ t[0][0], t[1][0], t[2][0] }) / cell);
+					const long long x1 = (long long)std::floor(std::max({ t[0][0], t[1][0], t[2][0] }) / cell);
+					const long long y0 = (long long)std::floor(std::min({ t[0][1], t[1][1], t[2][1] }) / cell);
+					const long long y1 = (long long)std::floor(std::max({ t[0][1], t[1][1], t[2][1] }) / cell);
+					for (long long x = x0; x <= x1; ++x)
+						for (long long y = y0; y <= y1; ++y) call(std::make_pair(x, y));
+				};
+				const auto place = [&](uint32_t id) {
+					for (const Triangle2& t : triangles[id]) {
+						bool covered = false;
+						visit(t, [&](const auto& key) {
+							const auto found = grid.find(key);
+							if (found == grid.end() || covered) return;
+							for (const Triangle2* other : found->second) covered = covered || overlaps(t, *other, slack);
+						});
+						if (covered) return false;
+					}
+					for (const Triangle2& t : triangles[id]) visit(t, [&](const auto& key) { grid[key].push_back(&t); });
+					waiting.erase(id);
+					part.faces.push_back(id);
+					return true;
+				};
+				const uint32_t first = *waiting.begin();
+				if (!place(first)) { waiting.erase(first); part.faces.push_back(first); } // a face that covers itself
+				for (size_t next = 0; next < part.faces.size(); ++next)
+					for (uint32_t nb : neighbours[part.faces[next]])
+						if (waiting.count(nb)) place(nb);
+				out.push_back(std::move(part));
+			}
+		}
+	}
+
 	namespace detail {
 
 		bool splitCharts(const EditableMesh& in, const std::vector<uint32_t>& faceIds, float angleDeg, std::vector<FaceChart>& charts,
@@ -444,6 +533,12 @@ namespace Phantom::MeshEdit {
 				for (const auto& member : in.faces)
 					if (members.count(member.id) && !done.count(member.id)) charts.push_back(flood(member.id, strict));
 				for (uint32_t id : held) done.erase(id);
+			}
+			if (planar && !unlimited) {
+				const std::map<uint32_t, Vec3> pos = positionsOf(in);
+				std::vector<FaceChart> parts;
+				for (auto& chart : charts) splitCovered(in, index, pos, neighbours, std::move(chart), parts);
+				charts = std::move(parts);
 			}
 			return true;
 		}
