@@ -103,7 +103,11 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 8 || r.evaluatorVersion != r.formatVersion) return fail(d,"Unsupported recipe/evaluator version");
+    if (r.formatVersion < 1 || r.formatVersion > 8 || r.evaluatorVersion != r.formatVersion) {
+        d = "Unsupported recipe/evaluator version: format_version=" + std::to_string(r.formatVersion) + ", evaluator_version=" + std::to_string(r.evaluatorVersion)
+            + " (both must be the same number from 1 to 8)";
+        return false;
+    }
     if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
         return fail(d,"Legacy resolution must be square: 512, 1024, 2048 or 4096");
     if (!r.resolution || r.resolution > 4096 || r.imageHeight() > 4096)
@@ -830,20 +834,24 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
     auto j=Json::parse(text,nullptr,false);
     if (j.is_discarded()) return fail(d,"Invalid JSON");
     // nlohmann conversions are confined to this external-library boundary.
+    std::string nodeId;   // the node being read, named in the diagnostic
     try {
         Recipe r;
         r.formatVersion=integer(j.at("format_version")); r.evaluatorVersion=integer(j.at("evaluator_version"));
         if (r.formatVersion>=6) {
+            if (j.contains("resolution") || !j.contains("width") || !j.contains("height"))
+                return fail(d,"Version 6 and later requires width and height in place of resolution");
             r.resolution=integer(j.at("width")); r.height=integer(j.at("height"));
-            if (!r.height || j.contains("resolution")) return fail(d,"Version 6 requires width and height");
+            if (!r.height) return fail(d,"Version 6 and later requires width and height in place of resolution");
         } else {
-            if (j.contains("width") || j.contains("height")) return fail(d,"Width and height require recipe version 6");
+            if (j.contains("width") || j.contains("height")) return fail(d,"Width and height require recipe version 6 or later (format_version and evaluator_version)");
             r.resolution=integer(j.at("resolution"));
         }
         r.output=j.at("output").get<std::string>();
         if (!j.at("nodes").is_array() || !j.at("connections").is_array() || !j.at("external_dependencies").is_array() || !j.at("external_dependencies").empty()) return fail(d,"Unsupported recipe structure/dependencies");
         for (const auto& v:j.at("nodes")) {
-            Node n; n.id=v.at("id").get<std::string>(); auto name=v.at("type").get<std::string>();
+            nodeId.clear();
+            Node n; n.id=v.at("id").get<std::string>(); nodeId=n.id; auto name=v.at("type").get<std::string>();
             auto it=std::find_if(catalog().begin(),catalog().end(),[&](const NodeInfo& i){return name==i.name;});
             if (it==catalog().end()) return fail(d,"Unknown node type");
             n.type=it->type;
@@ -914,10 +922,15 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
             }
             r.nodes.push_back(std::move(n));
         }
+        nodeId.clear();
         for (const auto& c:j.at("connections")) r.connections.push_back({c.at("source").get<std::string>(),c.at("target").get<std::string>(),integer(c.at("input"))});
         if (!validate(r,d)) return false;
         destination=std::move(r); d.clear(); return true;
-    } catch (const Json::exception&) { return fail(d,"Invalid recipe field type or missing field"); }
+    } catch (const Json::exception& e) {
+        // The library's text names the missing key or the expected type.
+        d = "Invalid recipe field type or missing field" + (nodeId.empty() ? std::string() : " in node '" + nodeId + "'") + ": " + e.what();
+        return false;
+    }
 }
 bool save(const std::filesystem::path& path, const Recipe& r, std::string& d) {
     std::string text; if (!serialize(r,text,d)) return false;

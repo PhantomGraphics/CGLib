@@ -125,6 +125,24 @@ TEST(TextureRecipe, StableRoundTrip) {
     ASSERT_TRUE(serialize(loaded,b,d)); EXPECT_EQ(a,b);
     Image first,second; ASSERT_TRUE(evaluate(r,first,d)); ASSERT_TRUE(evaluate(loaded,second,d)); EXPECT_EQ(first.pixels,second.pixels);
 }
+TEST(TextureRecipe, VersionAndFieldDiagnosticsNameTheProblem) {
+    std::string json,d; Recipe loaded;
+    auto r=example(); r.formatVersion=r.evaluatorVersion=6; r.height=r.resolution;
+    ASSERT_TRUE(serialize(r,json,d))<<d;
+    auto with=[&](const std::string& from,const std::string& to) {
+        std::string text=json; const auto at=text.find(from);
+        EXPECT_NE(at,std::string::npos)<<from;
+        if (at!=std::string::npos) text.replace(at,from.size(),to);
+        EXPECT_FALSE(deserialize(text,loaded,d));
+        return d;
+    };
+    EXPECT_NE(with("\"width\"","\"resolution\"").find("width and height in place of resolution"),std::string::npos)<<d;
+    EXPECT_NE(with("\"evaluator_version\": 6","\"evaluator_version\": 2").find("format_version=6, evaluator_version=2"),std::string::npos)<<d;
+    EXPECT_NE(with("\"output\"","\"outptu\"").find("'output'"),std::string::npos)<<d;
+    const std::string message=with("\"seed\"","\"sead\"");
+    EXPECT_NE(message.find("in node '"),std::string::npos)<<message;
+    EXPECT_NE(message.find("'seed'"),std::string::npos)<<message;
+}
 TEST(TextureRecipe, RejectsInvalidGraphsAndPreservesState) {
     std::string d; auto r=example(); auto original=r.output;
     EXPECT_FALSE(deserialize("{}",r,d)); EXPECT_EQ(r.output,original);
