@@ -209,7 +209,7 @@ TEST(ScalarGrid3dTest, TrilinearSampling)
 
 
 #include "../Core/MediumScene.h"
-#include "CGLib/ThirdParty/glm/glm/gtc/matrix_transform.hpp"
+#include "../../ThirdParty/glm/glm/gtc/matrix_transform.hpp"
 TEST(MediumScene, OverlapOrderDepthAndSharedResource)
 {
     ScalarGridDesc desc;desc.nx=desc.ny=desc.nz=2;

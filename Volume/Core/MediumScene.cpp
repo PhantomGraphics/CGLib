@@ -1,5 +1,5 @@
 #include "MediumScene.h"
-#include "CGLib/ThirdParty/glm/glm/gtc/matrix_transform.hpp"
+#include "../../ThirdParty/glm/glm/gtc/matrix_transform.hpp"
 #include <limits>
 namespace Phantom::Volume {
 namespace {

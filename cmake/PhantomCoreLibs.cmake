@@ -34,6 +34,9 @@ function(phantom_add_math_core)
     list(FILTER _math_sources EXCLUDE REGEX "pch\\.cpp$")
     add_library(MathCore STATIC ${_math_sources})
     target_include_directories(MathCore PUBLIC ${CGLIB_ROOT} ${REPO_ROOT})
+    # Public headers of every *Core carry UTF-8 comments; without /utf-8 a consumer on a non-UTF-8
+    # code page misparses them. Declared here because every *Core links MathCore.
+    target_compile_options(MathCore PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_compile_options(MathCore PRIVATE ${PHANTOM_WARN_FLAGS})
     target_compile_features(MathCore PUBLIC cxx_std_20)
 endfunction()
@@ -207,6 +210,13 @@ function(phantom_add_meshedit_core)
         ${CGLIB_ROOT}/MeshEdit/Core/PlanarMeshCleanup.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/PlanarTriangulation.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshEditOperations.cpp
+        ${CGLIB_ROOT}/MeshEdit/Core/MeshVertexOps.cpp
+        ${CGLIB_ROOT}/MeshEdit/Core/MeshExtrudeBevelOps.cpp
+        ${CGLIB_ROOT}/MeshEdit/Core/MeshCutOps.cpp
+        ${CGLIB_ROOT}/MeshEdit/Core/MeshFaceAttributeOps.cpp
+        ${CGLIB_ROOT}/MeshEdit/Core/MeshModifierOps.cpp
+        ${CGLIB_ROOT}/MeshEdit/Core/MeshTopologyOps.cpp
+        ${CGLIB_ROOT}/MeshEdit/Core/MeshWorldSpaceOps.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshSculpt.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshUvUnwrap.cpp
         ${CGLIB_ROOT}/MeshEdit/Core/MeshEditPicking.cpp
