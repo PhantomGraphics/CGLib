@@ -39,6 +39,8 @@ function(phantom_add_math_core)
     target_compile_options(MathCore PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_compile_options(MathCore PRIVATE ${PHANTOM_WARN_FLAGS})
     target_compile_features(MathCore PUBLIC cxx_std_20)
+    # Linked into the PhantomSurface shared library.
+    set_target_properties(MathCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endfunction()
 
 function(phantom_add_graphics_core)
@@ -53,6 +55,8 @@ function(phantom_add_graphics_core)
     target_link_libraries(GraphicsCore PUBLIC MathCore)
     target_compile_options(GraphicsCore PRIVATE ${PHANTOM_WARN_FLAGS})
     target_compile_features(GraphicsCore PUBLIC cxx_std_20)
+    # Linked into the PhantomSurface shared library.
+    set_target_properties(GraphicsCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endfunction()
 
 function(phantom_add_numerics_core)

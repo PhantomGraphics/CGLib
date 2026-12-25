@@ -92,6 +92,7 @@ bool IndexedSortBasedSearcher::add(const Vector3df& position)
 	}
 	ip.setId(id);
 	iparticles.push_back(ip);
+	isSorted = false;
 	return true;
 }
 
@@ -120,7 +121,12 @@ void IndexedSortBasedSearcher::search()
 	// every pair.
 	pairs.clear();
 
-	std::sort(iparticles.begin(), iparticles.end());
+	// std::sort is unstable: sorting an already sorted array may reorder the particles of a cell, and with
+	// them the pairs (libstdc++ does). Sort once per set of positions so a repeated search is identical.
+	if (!isSorted) {
+		std::sort(iparticles.begin(), iparticles.end());
+		isSorted = true;
+	}
 
 	// Chunk count tracks the actual OpenMP thread count instead of a
 	// hardcoded "optimization for quad core" value -- the previous constant

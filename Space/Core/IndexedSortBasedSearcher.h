@@ -135,6 +135,7 @@ private:
 	std::vector<ParticlePair>& pairs;
 	std::vector<IndexedParticle>& iparticles;
 	const float effectLength;
+	bool isSorted = false;
 	int nextId = 0;
 	size_t rejectedCount = 0;
 };
