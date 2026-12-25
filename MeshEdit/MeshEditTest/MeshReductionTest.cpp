@@ -156,4 +156,11 @@ TEST(MeshReduction, MaterialSlotsSurviveTheReduction) {
     EXPECT_GT(slot0, 0u);
     EXPECT_GT(slot1, 0u);
     EXPECT_EQ(slot0 + slot1, reduced.faces.size());
+    EXPECT_LT(reduced.faces.size(), plane.faces.size() * 2);
+    // The boundary stays where it was: no face crosses x = 0.
+    for (const auto& f : reduced.faces) for (const auto& c : f.loop) {
+        const float x = reduced.findVertex(c.vertex)->pos[0];
+        if (f.material == 0u) EXPECT_LE(x, 1e-6f);
+        else EXPECT_GE(x, -1e-6f);
+    }
 }

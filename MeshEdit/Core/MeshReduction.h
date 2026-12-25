@@ -10,7 +10,8 @@ struct MeshReductionOptions {
     double ratio = 0.5;
     size_t targetTriangles = 0;
     size_t maxInputTriangles = 1000000;
-    size_t maxWork = 50000000;
+    // 0: automatic, 2000 per input triangle and at least 50 million.
+    size_t maxWork = 0;
 };
 struct MeshReductionReport {
     size_t inputVertices = 0, outputVertices = 0;
@@ -21,7 +22,7 @@ struct MeshReductionReport {
 };
 // Conservative, deterministic QEM edge collapse in object-local space. Triangles
 // and planar quads are accepted; changed results contain triangles. Borders,
-// seams, discontinuous corner attributes and >=45 degree features have fixed
+// seams, material boundaries, discontinuous corner attributes and >=45 degree features have fixed
 // endpoints. Components and holes are retained; intersections are rejected.
 // Neither input nor output/report is modified on failure (aliasing is allowed).
 // A target blocked by constraints is a successful partial result; unchanged

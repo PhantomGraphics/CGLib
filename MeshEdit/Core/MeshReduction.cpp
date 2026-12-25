@@ -200,9 +200,15 @@ bool reduceMesh(const EditableMesh& input, const MeshReductionOptions& options,
                 EditableMesh& output, MeshReductionReport& report, std::string* error) {
     auto fail = [&](const char* message) { if (error) *error = message; return false; };
     if (!std::isfinite(options.ratio) || options.ratio <= 0 || options.ratio > 1 ||
-        (options.targetTriangles && options.ratio != .5) || !options.maxInputTriangles || !options.maxWork)
+        (options.targetTriangles && options.ratio != .5) || !options.maxInputTriangles)
         return fail("Invalid reduction options (choose ratio in (0,1] or a positive triangle target)");
-    Budget budget{options.maxWork};
+    size_t maxWork = options.maxWork;
+    if (!maxWork) {
+        size_t corners = 0;
+        for (const auto& f : input.faces) corners += f.loop.size();
+        maxWork = std::max(size_t(50000000), corners * 2000 / 3);
+    }
+    Budget budget{maxWork};
     if (!budget.tick(input.vertices.size() + input.faces.size())) return fail("Reduction work limit exceeded");
     if (!input.validate(error)) return false;
     MeshReductionReport result;
@@ -237,7 +243,7 @@ bool reduceMesh(const EditableMesh& input, const MeshReductionOptions& options,
         std::vector<std::array<size_t, 3>> triangles;
         if (!detail::triangulatePlanarBoundary(p, n, epsilon, budget.left, triangles)) return fail("Reduction triangulation failed or work limit exceeded");
         // Account for the shared triangulator's direct budget consumption.
-        budget.used = options.maxWork - budget.left;
+        budget.used = maxWork - budget.left;
         for (const auto& t : triangles) {
             Face face;
             for (size_t k = 0; k < 3; ++k) { face.c[k] = f.loop[t[k]]; face.v[k] = indices.find(face.c[k].vertex)->second; }
@@ -259,7 +265,7 @@ bool reduceMesh(const EditableMesh& input, const MeshReductionOptions& options,
         bool protect = uses.size() != 2 || seams.count(std::minmax(vertices[e.first].id, vertices[e.second].id));
         if (uses.size() == 2) {
             const auto& a = faces[uses[0]]; const auto& b = faces[uses[1]];
-            protect = protect || !sameAttributes(corner(a, e.first), corner(b, e.first)) ||
+            protect = protect || a.material != b.material || !sameAttributes(corner(a, e.first), corner(b, e.first)) ||
                 !sameAttributes(corner(a, e.second), corner(b, e.second)) ||
                 corner(a, e.first).hasNormal != corner(a, e.second).hasNormal ||
                 glm::dot(glm::normalize(cross(points(a, vertices))), glm::normalize(cross(points(b, vertices)))) <= std::sqrt(.5);
