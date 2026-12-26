@@ -532,6 +532,31 @@ TEST(TextureSpatial, RemapRampAndEllipsoidReadTheImageValues) {
     ASSERT_TRUE(evaluate(spatialRecipe(ellipsoid,directory),image,d))<<d;
     EXPECT_NEAR(image.pixels[0][0],1,0.01f); EXPECT_NEAR(image.pixels[255][0],0,0.01f);
 }
+TEST(TextureSpatial, RemapExponentShapesTheWeightAndNeedsVersion9) {
+    const auto directory=positionImage();
+    Node node; node.type=NodeType::Remap;
+    std::string d,json; Image linear,shaped;
+    const auto plain=spatialRecipe(node,directory);
+    ASSERT_TRUE(evaluate(plain,linear,d))<<d;
+    ASSERT_TRUE(serialize(plain,json,d))<<d;
+    EXPECT_EQ(json.find("exponent"),std::string::npos);   // the default leaves older documents unchanged
+
+    node.spatial.exponent=2;
+    auto r=spatialRecipe(node,directory);
+    EXPECT_FALSE(validate(r,d));
+    EXPECT_NE(d.find("version 9"),std::string::npos)<<d;
+    r.formatVersion=r.evaluatorVersion=9;
+    ASSERT_TRUE(evaluate(r,shaped,d))<<d;
+    ASSERT_EQ(linear.pixels.size(),shaped.pixels.size());
+    for (size_t i=0;i<linear.pixels.size();++i) EXPECT_NEAR(shaped.pixels[i][0],linear.pixels[i][0]*linear.pixels[i][0],1e-5f);
+
+    Recipe loaded; std::string again;
+    ASSERT_TRUE(serialize(r,json,d))<<d;
+    ASSERT_TRUE(deserialize(json,loaded,d))<<d;
+    ASSERT_TRUE(serialize(loaded,again,d))<<d;
+    EXPECT_EQ(json,again);
+    for (float bad : {0.0f,-1.0f}) { r.nodes[1].spatial.exponent=bad; EXPECT_FALSE(validate(r,d))<<bad; }
+}
 TEST(TextureSpatial, RefusesEscapingPathsOldVersionsAndMissingImages) {
     const auto directory=positionImage();
     Node node; node.type=NodeType::Remap;

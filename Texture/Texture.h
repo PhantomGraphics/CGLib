@@ -58,6 +58,7 @@ struct SpatialSettings {
     unsigned channel = 0;          // remap, ramp: which of R, G, B of the input is used.
     float low = 0, high = 1;       // remap: the input values that give the first and the second colour; low may exceed high.
     bool smooth = false;           // remap: smoothstep instead of linear.
+    float exponent = 1;            // remap: the blend weight (after smooth) is raised to this power; other than 1 needs version 9.
     std::vector<RampStop> stops;   // ramp: 2..16, positions ascending.
     std::array<float, 3> center{0, 0, 0}, radius{1, 1, 1}; // ellipsoid.
     float softness = 0.25f;        // ellipsoid: width of the soft border as a fraction of the radius.

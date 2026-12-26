@@ -122,7 +122,7 @@ Their settings are stored in an object named after the type.
 | image | none | `path`, `range`, `srgb` | The image, sampled bilinearly. `range` > 0 maps stored 0..1 to -range..range |
 | noise3d | position | `frequency`, `mode`, `octaves`, `lacunarity`, `gain`, `ridge_offset`, `ridge_feedback` | Perlin fractal at `position * frequency`, mixed from `first` to `second` |
 | cells3d | position | `frequency`, `mode`, `jitter` | Worley cells: mode 0 distance to the centre, 1 distance to the border, 2 a value per cell |
-| remap | value | `channel`, `low`, `high`, `smooth` | `first` at `low`, `second` at `high` |
+| remap | value | `channel`, `low`, `high`, `smooth`, `exponent` | `first` at `low`, `second` at `high`. The weight between them (after `smooth`) is raised to `exponent` (above 0, default 1; other values need version 9) |
 | ramp | value | `channel`, `stops` (2..16 of `position`, `color`) | Gradient with several stops |
 | ellipsoid | position | `center`, `radius`, `softness`, `mirror_z` | `second` inside, `first` outside |
 

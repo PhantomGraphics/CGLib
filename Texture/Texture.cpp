@@ -79,7 +79,7 @@ static const char* spatialProblem(const Node& node) {
         if (!(s.frequency>0 && bounded(s.frequency)) || s.cellMode>2 || !(s.jitter>=0 && s.jitter<=1)) return "Invalid cells3d settings";
         break;
     case NodeType::Remap:
-        if (s.channel>2 || !bounded(s.low) || !bounded(s.high) || s.low==s.high) return "Invalid remap settings";
+        if (s.channel>2 || !bounded(s.low) || !bounded(s.high) || s.low==s.high || !(s.exponent>0 && bounded(s.exponent))) return "Invalid remap settings";
         break;
     case NodeType::Ramp:
         if (s.channel>2 || s.stops.size()<2 || s.stops.size()>16) return "A ramp needs 2..16 stops";
@@ -103,9 +103,9 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 8 || r.evaluatorVersion != r.formatVersion) {
+    if (r.formatVersion < 1 || r.formatVersion > 9 || r.evaluatorVersion != r.formatVersion) {
         d = "Unsupported recipe/evaluator version: format_version=" + std::to_string(r.formatVersion) + ", evaluator_version=" + std::to_string(r.evaluatorVersion)
-            + " (both must be the same number from 1 to 8)";
+            + " (both must be the same number from 1 to 9)";
         return false;
     }
     if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
@@ -152,6 +152,7 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
         if (spatial(node.type)) {
             if (r.formatVersion<8) return fail(d,"Image and spatial nodes require recipe version 8");
             if (const char* problem=spatialProblem(node)) return fail(d,problem);
+            if (node.type==NodeType::Remap && node.spatial.exponent!=1 && r.formatVersion<9) return fail(d,"A remap exponent requires recipe version 9");
         }
         if (node.type != NodeType::Paint && !node.strokes.empty()) return fail(d,"Strokes require a paint node");
         if (procedural(node.type) && r.formatVersion<3) return fail(d,"Procedural nodes require recipe version 3");
@@ -611,6 +612,7 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                     const auto& s=node.spatial;
                     float t=std::clamp((values[in[0]][s.channel]-s.low)/(s.high-s.low),0.0f,1.0f);
                     if (s.smooth) t=t*t*(3-2*t);
+                    if (s.exponent!=1) t=std::pow(t,s.exponent);
                     c=mix(node.first,node.second,t); break;
                 }
                 case NodeType::Ramp: {
@@ -803,7 +805,10 @@ bool serialize(const Recipe& r, std::string& result, std::string& d) {
                 break;
             }
             case NodeType::Cells3D: out={{"frequency",s.frequency},{"mode",s.cellMode},{"jitter",s.jitter}}; break;
-            case NodeType::Remap: out={{"channel",s.channel},{"low",s.low},{"high",s.high},{"smooth",s.smooth}}; break;
+            case NodeType::Remap:
+                out={{"channel",s.channel},{"low",s.low},{"high",s.high},{"smooth",s.smooth}};
+                if (s.exponent!=1) out["exponent"]=s.exponent;
+                break;
             case NodeType::Ramp: {
                 out={{"channel",s.channel},{"stops",Json::array()}};
                 for (const auto& stop:s.stops) out["stops"].push_back({{"position",stop.position},{"color",stop.color}});
@@ -899,7 +904,7 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
                     s.frequency=in.at("frequency").get<float>(); s.cellMode=integer(in.at("mode")); s.jitter=in.at("jitter").get<float>(); break;
                 case NodeType::Remap:
                     s.channel=integer(in.at("channel")); s.low=in.at("low").get<float>(); s.high=in.at("high").get<float>();
-                    s.smooth=in.at("smooth").get<bool>(); break;
+                    s.smooth=in.at("smooth").get<bool>(); s.exponent=in.value("exponent",1.0f); break;
                 case NodeType::Ramp:
                     s.channel=integer(in.at("channel"));
                     if (!in.at("stops").is_array() || in.at("stops").size()>16) return fail(d,"A ramp needs 2..16 stops");
