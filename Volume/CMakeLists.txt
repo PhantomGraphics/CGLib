@@ -41,6 +41,7 @@ if(PHANTOM_GTEST_FOUND)
         SOURCES
             ${VOLUME_ROOT}/VolumeTest/LevelSetTest.cpp
             ${VOLUME_ROOT}/VolumeTest/MCSurfaceBuilderTest.cpp
+            ${VOLUME_ROOT}/VolumeTest/SdfModelTest.cpp
             ${VOLUME_ROOT}/VolumeTest/SparseVolumeTreeTest.cpp
             ${VOLUME_ROOT}/VolumeTest/SurfaceVoxelizerTest.cpp
             ${VOLUME_ROOT}/VolumeTest/VolumeScatteringTest.cpp

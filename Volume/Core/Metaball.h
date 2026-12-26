@@ -1,6 +1,5 @@
 #pragma once
-#include "MarchingCubesTable.h"
-#include "../../Graphics/Core/MeshData.h"
+#include "IsoMesher.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -75,57 +74,15 @@ inline bool buildMetaballs(const MetaballModel& m, Graphics::MeshData& output, s
     for (int a = 0; a < 3; ++a) { n[a] = static_cast<int>(std::ceil((hi[a]-lo[a])/step)) + 3; lo[a] -= step; }
     const size_t samples = size_t(n[0])*n[1]*n[2];
     if (samples > 2300000 || samples * m.balls.size() > 300000000) { error = "metaball generation budget exceeded; reduce quality or ball count"; return false; }
-    auto index = [&](int x, int y, int z) { return uint32_t((z*n[1]+y)*n[0]+x); };
+    auto index = [&](int x, int y, int z) { return size_t((z*n[1]+y)*n[0]+x); };
     auto position = [&](int x, int y, int z) { return std::array<float,3>{lo[0]+x*step,lo[1]+y*step,lo[2]+z*step}; };
     std::vector<float> field(samples);
     for (int z = 0; z < n[2]; ++z) {
         if (cancelled && cancelled()) { error = "cancelled"; return false; }
         for (int y = 0; y < n[1]; ++y) for (int x = 0; x < n[0]; ++x) field[index(x,y,z)] = metaballField(m, position(x,y,z));
     }
-    constexpr int corners[8][3]={{0,0,0},{1,0,0},{1,1,0},{0,1,0},{0,0,1},{1,0,1},{1,1,1},{0,1,1}};
-    constexpr int edges[12][2]={{0,1},{1,2},{2,3},{3,0},{4,5},{5,6},{6,7},{7,4},{0,4},{1,5},{2,6},{3,7}};
-    Graphics::MeshData mesh;
-    std::unordered_map<uint64_t,uint32_t> shared;
-    using namespace Space::MarchingCubesTable;
-    for (int z=0;z<n[2]-1;++z) {
-        if (cancelled && cancelled()) { error = "cancelled"; return false; }
-        for (int y=0;y<n[1]-1;++y) for(int x=0;x<n[0]-1;++x) {
-            uint32_t lattice[8]; std::array<float,3> p[8]; int code=0;
-            for(int c=0;c<8;++c) { const auto& o=corners[c]; lattice[c]=index(x+o[0],y+o[1],z+o[2]); p[c]=position(x+o[0],y+o[1],z+o[2]); if(field[lattice[c]]<m.isoLevel) code|=1<<c; }
-            if(!edgeTable[code]) continue;
-            uint32_t v[12]{};
-            for(int e=0;e<12;++e) if(edgeTable[code]&(1<<e)) {
-                const int a=edges[e][0],b=edges[e][1];
-                const float t=std::clamp((m.isoLevel-field[lattice[a]])/(field[lattice[b]]-field[lattice[a]]),0.f,1.f);
-                // Exact endpoint intersections must also share across distinct incident lattice edges.
-                uint32_t ka=lattice[a],kb=lattice[b];
-                if(t==0.f) kb=ka; else if(t==1.f) ka=kb;
-                const uint64_t key=(uint64_t(std::min(ka,kb))<<32)|std::max(ka,kb);
-                auto it=shared.find(key);
-                if(it!=shared.end()) { v[e]=it->second; continue; }
-                Graphics::MeshVertex vertex{}; std::array<float,3> q,g;
-                for(int axis=0;axis<3;++axis) vertex.pos[axis]=q[axis]=p[a][axis]+t*(p[b][axis]-p[a][axis]);
-                metaballField(m,q,&g);
-                const float len=std::sqrt(g[0]*g[0]+g[1]*g[1]+g[2]*g[2]);
-                for(int axis=0;axis<3;++axis) vertex.nrm[axis]=len>1.e-12f ? -g[axis]/len : (axis==1?1.f:0.f);
-                vertex.uv[0]=q[0]/extent; vertex.uv[1]=q[2]/extent;
-                v[e]=uint32_t(mesh.vertices.size()); shared.emplace(key,v[e]); mesh.vertices.push_back(vertex);
-            }
-            for(int t=0;Space::triTable[code][t]>=0;t+=3) {
-                uint32_t a=v[Space::triTable[code][t]],b=v[Space::triTable[code][t+1]],c=v[Space::triTable[code][t+2]];
-                if(a==b||b==c||a==c) continue;
-                const auto& va=mesh.vertices[a]; const auto& vb=mesh.vertices[b]; const auto& vc=mesh.vertices[c];
-                float u[3],w[3],normal[3];
-                for(int k=0;k<3;++k) { u[k]=vb.pos[k]-va.pos[k]; w[k]=vc.pos[k]-va.pos[k]; }
-                for(int k=0;k<3;++k) normal[k]=u[(k+1)%3]*w[(k+2)%3]-u[(k+2)%3]*w[(k+1)%3];
-                float area=0.f,dot=0.f; for(int k=0;k<3;++k) { area+=normal[k]*normal[k]; dot+=normal[k]*(va.nrm[k]+vb.nrm[k]+vc.nrm[k]); }
-                if(area==0.f) continue;
-                if(dot<0.f) std::swap(b,c);
-                mesh.indices.insert(mesh.indices.end(),{a,b,c});
-                if(mesh.indices.size()>3000000) { error="metaball triangle budget exceeded"; return false; }
-            }
-        }
-    }
-    output=std::move(mesh); error.clear(); return true;
+    const auto gradient = [&](const std::array<float,3>& q) { std::array<float,3> g; metaballField(m, q, &g); return g; };
+    return marchIsoSurface(n, lo, step, field, m.isoLevel, extent, gradient, size_t(3000000), "metaball triangle budget exceeded",
+                           cancelled, output, error);
 }
 }
