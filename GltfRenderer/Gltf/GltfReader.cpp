@@ -8,7 +8,9 @@
 
 #include <glm/gtc/type_ptr.hpp>
 
+#include <array>
 #include <fstream>
+#include <map>
 #include <cstdio>
 #include <cstring>
 
@@ -27,6 +29,75 @@ std::optional<std::vector<uint8_t>> readFile(const std::filesystem::path& p) {
     std::vector<uint8_t> buf(static_cast<size_t>(sz));
     f.read(reinterpret_cast<char*>(buf.data()), sz);
     return buf;
+}
+
+// glTF 2.0: a primitive without NORMAL is flat shaded and its tangents are ignored, so each triangle takes its face normal.
+// Vertices keep their order; one is duplicated at the end, with every other attribute, only where the faces that share it
+// disagree. Strips and fans come out as a triangle list. A primitive that cannot be processed is returned unchanged.
+Phantom::File::GLTFPrimitive flatShaded(const Phantom::File::GLTFPrimitive& source)
+{
+    using Mode = Phantom::File::GLTFPrimitiveMode;
+    const size_t count = source.positions.size();
+    std::vector<unsigned int> list = source.indices;
+    if (list.empty()) {
+        list.resize(count);
+        for (size_t i = 0; i < count; ++i) list[i] = static_cast<unsigned int>(i);
+    }
+    if (source.mode != Mode::Triangles) {
+        std::vector<unsigned int> triangles;
+        for (size_t i = 0; i + 2 < list.size(); ++i) {
+            const bool strip = source.mode == Mode::TriangleStrip;
+            const unsigned int a = strip ? list[i] : list[i + 1];
+            const unsigned int b = strip ? list[i + 1 + i % 2] : list[i + 2];
+            const unsigned int c = strip ? list[i + 2 - i % 2] : list[0];
+            if (a != b && b != c && a != c) triangles.insert(triangles.end(), { a, b, c });
+        }
+        list = std::move(triangles);
+    }
+    list.resize(list.size() / 3 * 3);
+    for (const auto index : list)
+        if (index >= count) return source;
+
+    auto flat = source;
+    flat.mode = Mode::Triangles;
+    flat.normals.assign(count, { 0.f, 1.f, 0.f });
+    flat.tangents.clear();
+    for (auto& target : flat.targets) target.normalDeltas.clear();
+    const auto repeat = [count](auto& values, const auto& original, unsigned int vertex) {
+        if (original.size() == count) values.push_back(original[vertex]);
+    };
+    std::vector<bool> assigned(count);
+    std::map<std::pair<unsigned int, std::array<float, 3>>, unsigned int> copies;
+    for (size_t i = 0; i < list.size(); i += 3) {
+        const glm::vec3 a = source.positions[list[i]];
+        glm::vec3 normal = glm::cross(glm::vec3(source.positions[list[i + 1]]) - a, glm::vec3(source.positions[list[i + 2]]) - a);
+        const float length = glm::length(normal);
+        normal = length > 0.f && std::isfinite(length) ? normal / length : glm::vec3(0.f, 1.f, 0.f);
+        for (size_t k = i; k < i + 3; ++k) {
+            const unsigned int v = list[k];
+            if (!assigned[v]) {
+                assigned[v] = true;
+                flat.normals[v] = normal;
+            } else if (glm::vec3(flat.normals[v]) != normal) {
+                const auto [found, added] = copies.try_emplace({ v, { normal.x, normal.y, normal.z } },
+                    static_cast<unsigned int>(flat.positions.size()));
+                if (added) {
+                    flat.positions.push_back(source.positions[v]);
+                    flat.normals.push_back(normal);
+                    repeat(flat.texCoords, source.texCoords, v);
+                    repeat(flat.texCoords1, source.texCoords1, v);
+                    repeat(flat.joints, source.joints, v);
+                    repeat(flat.weights, source.weights, v);
+                    repeat(flat.colors, source.colors, v);
+                    for (size_t t = 0; t < flat.targets.size(); ++t)
+                        repeat(flat.targets[t].positionDeltas, source.targets[t].positionDeltas, v);
+                }
+                list[k] = found->second;
+            }
+        }
+    }
+    flat.indices = std::move(list);
+    return flat;
 }
 
 // glTF asks the client to compute tangents when a normal-mapped primitive has no TANGENT. They follow the UVs the normal
@@ -226,7 +297,13 @@ GltfDocument GltfReader::load(const Phantom::File::GltfFile& src, const std::fil
     for (const auto& sm : src.meshes) {
         GltfMesh mesh;
         mesh.name = sm.name;
-        for (const auto& sp : sm.primitives) {
+        for (const auto& original : sm.primitives) {
+            const bool needsNormals = original.normals.size() < original.positions.size()
+                && (original.mode == Phantom::File::GLTFPrimitiveMode::Triangles
+                    || original.mode == Phantom::File::GLTFPrimitiveMode::TriangleStrip
+                    || original.mode == Phantom::File::GLTFPrimitiveMode::TriangleFan);
+            const auto generated = needsNormals ? flatShaded(original) : Phantom::File::GLTFPrimitive{};
+            const auto& sp = needsNormals ? generated : original;
             GltfPrimitive prim;
             prim.materialIndex    = sp.materialIndex;
             prim.positionAccessor = appendAccessor(doc, sp.positions, GltfComponentType::Float, GltfAccessorType::Vec3);
