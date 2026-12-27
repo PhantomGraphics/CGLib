@@ -61,28 +61,6 @@ void GltfSceneRenderer::handleScroll(double dy) {
 }
 
 // ============================================================
-//  Fallback cube (1x1 white) for IBL bindings when useIBL=0
-// ============================================================
-
-void GltfSceneRenderer::createFallbackCube(const Phantom::VKG::VulkanContext& ctx,
-                                            const Phantom::VKG::VulkanCommandPool& pool)
-{
-    // Six 1x1 white faces. On failure VulkanImage releases everything and leaves the handles null,
-    // so destroyFallbackCube() stays a no-op and the descriptor writer sees a null view.
-    uint8_t faces[6 * 4];
-    std::memset(faces, 255, sizeof(faces));
-    if (!Phantom::VKG::VulkanImage::createCubeFromFacesRGBA8(ctx, pool, faces, 1,
-            fallbackCubeImage_, fallbackCubeMem_, fallbackCubeView_))
-        std::fprintf(stderr, "[GltfSceneRenderer] fallback IBL cube creation failed\n");
-}
-
-void GltfSceneRenderer::destroyFallbackCube(VkDevice device) {
-    if (fallbackCubeView_)  { vkDestroyImageView(device, fallbackCubeView_, nullptr);  fallbackCubeView_  = VK_NULL_HANDLE; }
-    if (fallbackCubeImage_) { vkDestroyImage(device, fallbackCubeImage_, nullptr);     fallbackCubeImage_ = VK_NULL_HANDLE; }
-    if (fallbackCubeMem_)   { vkFreeMemory(device, fallbackCubeMem_, nullptr);         fallbackCubeMem_   = VK_NULL_HANDLE; }
-}
-
-// ============================================================
 //  Global descriptor sets: layouts/pools live in GltfGlobalDescriptors; this resolves which
 //  image goes into each slot (real IBL / shadow vs fallback) for every frame in flight.
 // ============================================================
@@ -93,16 +71,18 @@ void GltfSceneRenderer::updateGlobalDescriptorSets(VkDevice device) {
     // wins when available; otherwise fall back to sampling the raw environment cubemap directly
     // for both irradiance and prefiltered (a flat approximation -- no convolution/prefiltering)
     // and a white 2D fallback for the BRDF LUT, exactly as before real IBL existed.
-    VkImageView cubeView = (envView_ != VK_NULL_HANDLE) ? envView_ : fallbackCubeView_;
-    VkSampler   cubeSamp = (envSampler_ != VK_NULL_HANDLE) ? envSampler_ : fallbackSampler_.get();
+    const GltfSharedResources::Fallbacks& fallback = *fallbacks_;
+    const VkSampler fallbackSampler = fallback.sampler.get();
+    VkImageView cubeView = (envView_ != VK_NULL_HANDLE) ? envView_ : fallback.cubeView;
+    VkSampler   cubeSamp = (envSampler_ != VK_NULL_HANDLE) ? envSampler_ : fallbackSampler;
     const GltfIBLPrecomputer::Result& ibl = sharedIbl_ ? *sharedIbl_ : iblResult_;
     const bool  hasIBL   = ibl.isValid();
     VkImageView irrView  = hasIBL ? ibl.irradianceView    : cubeView;
     VkSampler   irrSamp  = hasIBL ? ibl.irradianceSampler : cubeSamp;
     VkImageView preView  = hasIBL ? ibl.prefilterView     : cubeView;
     VkSampler   preSamp  = hasIBL ? ibl.prefilterSampler  : cubeSamp;
-    VkImageView lutView  = hasIBL ? ibl.brdfLUTView       : fallbackView_;
-    VkSampler   lutSamp  = hasIBL ? ibl.brdfLUTSampler    : fallbackSampler_.get();
+    VkImageView lutView  = hasIBL ? ibl.brdfLUTView       : fallback.view;
+    VkSampler   lutSamp  = hasIBL ? ibl.brdfLUTSampler    : fallbackSampler;
 
     // binding 4: shadowMap (fallback white 2D -- samples as depth=1.0 "far", i.e. never occluded).
     // The real shadow depth view sits in DEPTH_STENCIL_READ_ONLY_OPTIMAL (see VulkanOffscreen's
@@ -121,23 +101,23 @@ void GltfSceneRenderer::updateGlobalDescriptorSets(VkDevice device) {
         in.irradiance  = { irrSamp, irrView,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         in.prefiltered = { preSamp, preView,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         in.brdfLut     = { lutSamp, lutView,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        in.shadow      = { hasRealShadow ? shadowSampler_ : fallbackSampler_.get(),
-                           hasRealShadow ? shadowView_    : fallbackView_,
+        in.shadow      = { hasRealShadow ? shadowSampler_ : fallbackSampler,
+                           hasRealShadow ? shadowView_    : fallback.view,
                            hasRealShadow ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                                          : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        in.behind = { behindView_ != VK_NULL_HANDLE ? behindSampler_ : fallbackSampler_.get(),
-                      behindView_ != VK_NULL_HANDLE ? behindView_    : fallbackView_,
+        in.behind = { behindView_ != VK_NULL_HANDLE ? behindSampler_ : fallbackSampler,
+                      behindView_ != VK_NULL_HANDLE ? behindView_    : fallback.view,
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        in.volumeShadow = { hasVolumeShadow ? volumeShadowSampler_ : fallbackSampler_.get(),
-                            hasVolumeShadow ? volumeShadowView_    : zeroArrayView_,
+        in.volumeShadow = { hasVolumeShadow ? volumeShadowSampler_ : fallbackSampler,
+                            hasVolumeShadow ? volumeShadowView_    : fallback.zeroArrayView,
                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         const bool hasShadowArray = shadowArrayView_ != VK_NULL_HANDLE;
-        in.shadowArray = { hasShadowArray ? shadowSampler_ : fallbackSampler_.get(),
-                           hasShadowArray ? shadowArrayView_    : zeroArrayView_,
+        in.shadowArray = { hasShadowArray ? shadowSampler_ : fallbackSampler,
+                           hasShadowArray ? shadowArrayView_    : fallback.zeroArrayView,
                            hasShadowArray ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                                           : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         in.shadowBlock = hasShadowArray ? GltfGlobalDescriptors::BufferBinding{ shadowBlock_, shadowBlockSize_ }
-                                        : GltfGlobalDescriptors::BufferBinding{ emptyShadowBlock_.get(), sizeof(ShadowBlockGpu) };
+                                        : GltfGlobalDescriptors::BufferBinding{ fallback.emptyShadowBlock.get(), sizeof(ShadowBlockGpu) };
         descriptors_.updateFrame(device, static_cast<uint32_t>(f), in);
     }
 }
@@ -266,16 +246,7 @@ void GltfSceneRenderer::onInit(Phantom::VKG::VulkanContext& ctx, const Phantom::
     }
 
 
-    emptyShadowBlock_.createMapped(ctx, sizeof(ShadowBlockGpu), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-    const ShadowBlockGpu noShadows{};
-    emptyShadowBlock_.write(&noShadows, sizeof(noShadows));
-
-    // Shared fallback resources
-    GltfGpuMaterial::createFallback(ctx, pool, fallbackImage_, fallbackMemory_, fallbackView_);
-    fallbackSampler_.create(device);
-    createFallbackCube(ctx, pool);
-    Phantom::VKG::VulkanImage::createZeroArrayTexture(ctx, pool, VK_FORMAT_R32_SFLOAT,
-                                                      zeroArrayImage_, zeroArrayMemory_, zeroArrayView_);
+    fallbacks_ = &resources().fallbacks(ctx, pool);
 
     // Descriptor layouts + global pool + sets (the fallback IBL textures are written just below)
     if (!descriptors_.create(device, static_cast<uint32_t>(MAX_FRAMES)))
@@ -308,7 +279,8 @@ void GltfSceneRenderer::onInit(Phantom::VKG::VulkanContext& ctx, const Phantom::
     cfg.pushConstantRanges  = { VkPushConstantRange{ VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4) } };
     // 4 variants (blend x double-sided); cull/blend/depthWrite are set per variant -- see
     // gltfFixedFunctionState(). cullMode_ is the single-sided default.
-    if (!mainPipelines_.create(ctx, renderPass, cfg, cullMode_, true)) {
+    mainPipelines_ = resources().mainPipelines(ctx, renderPass, cfg, cullMode_, true);
+    if (!mainPipelines_) {
         std::fprintf(stderr, "[GltfSceneRenderer] main pipeline setup failed\n");
         onCleanup(device);
         return;
@@ -399,7 +371,7 @@ void GltfSceneRenderer::createSkinnedShadowPipeline(VkRenderPass shadowRenderPas
 {
     if (!ctx_ || shaders_.skinnedShadowVertSpv.empty() || shaders_.shadowFragSpv.empty())
         return;
-    skinnedShadowPipeline_.destroy(ctx_->getDevice());
+    skinnedShadowPipeline_.reset();
 
     Phantom::VKG::PipelineConfig cfg;
     cfg.vertSpv = shaders_.skinnedShadowVertSpv;
@@ -421,25 +393,25 @@ void GltfSceneRenderer::createSkinnedShadowPipeline(VkRenderPass shadowRenderPas
     cfg.pushConstantRanges = { VkPushConstantRange{
         VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4) * 2 } };
     if (depthOnly) cfg.colorAttachmentCount = 0;
-    skinnedShadowPipeline_.create(*ctx_, shadowRenderPass, cfg);
+    skinnedShadowPipeline_ = resources().pipeline(*ctx_, shadowRenderPass, cfg);
 }
 
 void GltfSceneRenderer::renderSkinnedShadowCasters(VkCommandBuffer cmd, const glm::mat4& lightVP, uint32_t frameIndex)
 {
-    if (!ready_ || skinnedShadowPipeline_.getPipeline() == VK_NULL_HANDLE || primitives_.empty())
+    if (!ready_ || !skinnedShadowPipeline_ || primitives_.empty())
         return;
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skinnedShadowPipeline_.getPipeline());
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skinnedShadowPipeline_.getLayout(),
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skinnedShadowPipeline_->getPipeline());
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skinnedShadowPipeline_->getLayout(),
                             0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
-    renderShadowCastersWithModel(cmd, lightVP, modelMatrix_, skinnedShadowPipeline_.getLayout(), frameIndex);
+    renderShadowCastersWithModel(cmd, lightVP, modelMatrix_, skinnedShadowPipeline_->getLayout(), frameIndex);
 }
 
 bool GltfSceneRenderer::createPickPipeline(VkRenderPass pickRenderPass, const std::vector<uint32_t>& vertSpv, const std::vector<uint32_t>& fragSpv)
 {
     if (!ctx_ || vertSpv.empty() || fragSpv.empty() || pickRenderPass == VK_NULL_HANDLE)
         return false;
-    pickPipeline_.destroy(ctx_->getDevice());
-    pickPipelineDoubleSided_.destroy(ctx_->getDevice());
+    pickPipeline_.reset();
+    pickPipelineDoubleSided_.reset();
 
     Phantom::VKG::PipelineConfig cfg;
     cfg.vertSpv = vertSpv;
@@ -455,35 +427,39 @@ bool GltfSceneRenderer::createPickPipeline(VkRenderPass pickRenderPass, const st
     // Same culling policy as the main pass (single-sided materials cull like cullMode_, double-sided ones do not),
     // so clicks cannot reach a face the viewport does not show.
     cfg.cullMode = cullMode_;
-    if (!pickPipeline_.create(*ctx_, pickRenderPass, cfg)) return false;
+    auto single = resources().pipeline(*ctx_, pickRenderPass, cfg);
     cfg.cullMode = VK_CULL_MODE_NONE;
-    return pickPipelineDoubleSided_.create(*ctx_, pickRenderPass, cfg);
+    auto both = resources().pipeline(*ctx_, pickRenderPass, cfg);
+    if (!single || !both) return false;
+    pickPipeline_ = std::move(single);
+    pickPipelineDoubleSided_ = std::move(both);
+    return true;
 }
 
 void GltfSceneRenderer::renderPickInstances(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& viewProjection,
                                             const std::vector<glm::mat4>& modelMatrices, const std::vector<uint32_t>& tokens)
 {
-    if (!ready_ || pickPipeline_.getPipeline() == VK_NULL_HANDLE || primitives_.empty() || modelMatrices.empty())
+    if (!ready_ || !pickPipeline_ || primitives_.empty() || modelMatrices.empty())
         return;
     // Both variants share one layout (global set 0, material set 1, one push range), so the sets and constants bound once stay valid
     // while a double-sided primitive switches the pipeline.
     VkPipeline bound = VK_NULL_HANDLE;
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pickPipeline_.getLayout(),
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pickPipeline_->getLayout(),
                             0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
     for (size_t i = 0; i < modelMatrices.size() && i < tokens.size(); ++i) {
         if (tokens[i] == 0) continue;
         const std::array<glm::mat4, 2> push{ viewProjection, modelMatrices[i] };
-        vkCmdPushConstants(cmd, pickPipeline_.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), push.data());
+        vkCmdPushConstants(cmd, pickPipeline_->getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), push.data());
         for (auto& entry : primitives_) {
             if (nodeFilter_ >= 0 && entry->nodeIndex != nodeFilter_) continue;
             const int materialIndex = (entry->materialIndex >= 0 && entry->materialIndex < (int)materials_.size()) ? entry->materialIndex : 0;
             if (materials_.empty()) continue;
             const GltfGpuMaterial& material = *materials_[materialIndex];
             const VkPipeline wanted = material.doubleSided()
-                ? pickPipelineDoubleSided_.getPipeline() : pickPipeline_.getPipeline();
+                ? pickPipelineDoubleSided_->getPipeline() : pickPipeline_->getPipeline();
             if (wanted != bound) { vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wanted); bound = wanted; }
             VkDescriptorSet materialSet = material.descriptorSet(frameIndex);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pickPipeline_.getLayout(), 1, 1, &materialSet, 0, nullptr);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pickPipeline_->getLayout(), 1, 1, &materialSet, 0, nullptr);
             VkBuffer     vbuf   = entry->mesh.vertexBuffer();
             VkDeviceSize offset = 0;
             vkCmdBindVertexBuffers(cmd, 0, 1, &vbuf, &offset);
@@ -524,7 +500,7 @@ void GltfSceneRenderer::renderShadowCastersWithModel(VkCommandBuffer cmd, const 
 
     for (auto& entry : primitives_) {
         if (nodeFilter_ >= 0 && entry->nodeIndex != nodeFilter_) continue;
-        if (shaders_.alphaMaskedSkinnedShadows && layout == skinnedShadowPipeline_.getLayout()) {
+        if (shaders_.alphaMaskedSkinnedShadows && skinnedShadowPipeline_ && layout == skinnedShadowPipeline_->getLayout()) {
             if (materials_.empty()) continue;
             const int index = entry->materialIndex >= 0 && entry->materialIndex < int(materials_.size()) ? entry->materialIndex : 0;
             const VkDescriptorSet material = materials_[index]->descriptorSet(frameIndex);
@@ -596,7 +572,7 @@ void GltfSceneRenderer::buildDocumentResources()
         auto mat = std::make_unique<GltfGpuMaterial>();
         if (!mat->build(*ctx_, *pool_, *doc_, gltfMat,
                    descriptors_.materialLayout(), descriptors_.materialPool(),
-                   fallbackView_, fallbackSampler_.get()))
+                   fallbacks_->view, fallbacks_->sampler.get()))
             fprintf(stderr, "[GltfSceneRenderer] failed to build default material\n");
         materials_.push_back(std::move(mat));
     } else {
@@ -604,7 +580,7 @@ void GltfSceneRenderer::buildDocumentResources()
             auto mat = std::make_unique<GltfGpuMaterial>();
             if (!mat->build(*ctx_, *pool_, *doc_, gltfMat,
                        descriptors_.materialLayout(), descriptors_.materialPool(),
-                       fallbackView_, fallbackSampler_.get()))
+                       fallbacks_->view, fallbacks_->sampler.get()))
                 fprintf(stderr, "[GltfSceneRenderer] failed to build material '%s'\n", gltfMat.name.c_str());
             materials_.push_back(std::move(mat));
         }
@@ -890,7 +866,7 @@ bool GltfSceneRenderer::setMaterialShaderOverride(int materialIndex, const std::
         cfg.descriptorSetLayouts = { descriptors_.globalLayout(), descriptors_.materialLayout(), customLayout_.get() };
         // Must match the push constant
         // range of mainPipelines_' 4 variants exactly (see onInit()'s comment) -- onRender()/renderInstances() push the model
-        // matrix once via mainPipelines_.layout() and rely on every pipeline they might bind
+        // matrix once via mainPipelines_->layout() and rely on every pipeline they might bind
         // afterward (this override included) declaring a compatible range at the same offset.
         cfg.pushConstantRanges = { VkPushConstantRange{ VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4) } };
         cfg.cullMode        = key.cullMode;
@@ -949,7 +925,7 @@ bool GltfSceneRenderer::ensureCustomMaterial(int materialIndex, std::string* out
     if (sets.empty()) { custom->ubo.destroy(device); if (outError) *outError = "too many overridden materials (64 at most)"; return false; }
     custom->set = sets[0];
     VkDescriptorBufferInfo bufferInfo{ custom->ubo.getBuffer(), 0, size };
-    VkDescriptorImageInfo imageInfo{ fallbackSampler_.get(), fallbackView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo imageInfo{ fallbacks_->sampler.get(), fallbacks_->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     std::vector<VkWriteDescriptorSet> writes(9);
     for (uint32_t i = 0; i < 9; ++i) {
         writes[i] = VkWriteDescriptorSet{};
@@ -985,8 +961,8 @@ bool GltfSceneRenderer::setMaterialShaderTexture(int materialIndex, uint32_t slo
     const VkDevice device = ctx_->getDevice();
     CustomMaterial& custom = *it->second;
     CustomTexture fresh;
-    VkImageView view = fallbackView_;
-    VkSampler sampler = fallbackSampler_.get();
+    VkImageView view = fallbacks_->view;
+    VkSampler sampler = fallbacks_->sampler.get();
     if (rgba) {
         uint32_t mips = 1;
         if (width == 0 || height == 0 ||
@@ -1071,10 +1047,10 @@ void GltfSceneRenderer::onRender(VkCommandBuffer cmd, uint32_t frameIndex) {
 
     // Bind global descriptor set (set=0) once for all primitives. All 4 pipeline variants (and
     // any .phmat override pipeline) share the same descriptor set layouts + push constant range
-    // (see onInit()), so mainPipelines_.layout() works here regardless of which pipeline ends up bound
+    // (see onInit()), so mainPipelines_->layout() works here regardless of which pipeline ends up bound
     // first in renderPrimitivesWithModel()'s draw loop.
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            mainPipelines_.layout(), 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
+                            mainPipelines_->layout(), 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
     renderPrimitivesWithModel(cmd, frameIndex, modelMatrix_);
 
     // Skybox last: VkSkyBoxRenderer's pipeline writes depth=1.0 (max) with depthWrite off and a
@@ -1094,8 +1070,9 @@ bool GltfSceneRenderer::createSubsurfacePipelines(Phantom::VKG::VulkanContext& c
     config.pushConstantRanges={{VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(glm::mat4)}};
     for (size_t i=0;i<4;++i) {
         config.fragSpv=fragments[i];
-        if (config.fragSpv.empty() || !subsurfacePipelines_[i].create(context,pass,config,cullMode_,false)) {
-            for (auto& pipeline:subsurfacePipelines_) pipeline.destroy(ctx_->getDevice());
+        subsurfacePipelines_[i] = config.fragSpv.empty() ? nullptr : resources().mainPipelines(context,pass,config,cullMode_,false);
+        if (!subsurfacePipelines_[i]) {
+            for (auto& pipeline:subsurfacePipelines_) pipeline.reset();
             return false;
         }
     }
@@ -1105,7 +1082,8 @@ bool GltfSceneRenderer::createSubsurfacePipelines(Phantom::VKG::VulkanContext& c
 void GltfSceneRenderer::renderSubsurfaceInstances(VkCommandBuffer cmd,uint32_t frameIndex,
     const std::vector<glm::mat4>& matrices,uint32_t output) {
     if (!ready_ || !visible_ || output>=4) return;
-    auto& pipeline=subsurfacePipelines_[output];
+    if (!subsurfacePipelines_[output]) return;
+    auto& pipeline=*subsurfacePipelines_[output];
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline.layout(),0,1,descriptors_.globalSet(frameIndex),0,nullptr);
     for (const auto& matrix:matrices) renderPrimitivesWithModel(cmd,frameIndex,matrix,false,&pipeline);
 }
@@ -1115,7 +1093,7 @@ void GltfSceneRenderer::renderInstances(VkCommandBuffer cmd, uint32_t frameIndex
     if (!ready_ || !visible_ || primitives_.empty() || modelMatrices.empty()) return;
 
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            mainPipelines_.layout(), 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
+                            mainPipelines_->layout(), 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
     const DrawFilter filter = refractionPass_ ? DrawFilter::SkipRefractive : DrawFilter::All;
     for (const glm::mat4& model : modelMatrices)
         renderPrimitivesWithModel(cmd, frameIndex, model, false, nullptr, filter);
@@ -1141,7 +1119,7 @@ void GltfSceneRenderer::renderRefractiveInstances(VkCommandBuffer cmd, uint32_t 
 {
     if (!ready_ || !visible_ || !refractionPass_ || modelMatrices.empty()) return;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            mainPipelines_.layout(), 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
+                            mainPipelines_->layout(), 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
     for (const glm::mat4& model : modelMatrices)
         renderPrimitivesWithModel(cmd, frameIndex, model, false, nullptr, DrawFilter::OnlyRefractive);
 }
@@ -1159,7 +1137,7 @@ void GltfSceneRenderer::renderSampledLight(VkCommandBuffer cmd, uint32_t frameIn
 
 void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& model,
                                                 bool sampledLight, GltfMainPipelines* separated, DrawFilter filter) {
-    auto& pipelines=separated?*separated:(sampledLight?sampledLightPipelines_:mainPipelines_);
+    auto& pipelines=separated?*separated:(sampledLight?sampledLightPipelines_:*mainPipelines_);
     // Recorded into the command buffer verbatim (unlike GlobalUBO::model, a single host-visible
     // value every draw recorded against this frame's descriptor set reads at *execution* time --
     // see setModelMatrix()'s comment) -- vkCmdPushConstants is what lets renderInstances() draw
@@ -1255,7 +1233,7 @@ void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t 
             if (Phantom::VKG::VulkanPipeline* ov = overridePipelineFor(matIdx))
                 draw(entry, mat, *ov, true);
             else
-                draw(entry, mat, mainPipelines_.select(true, mat->doubleSided() || displayMode_ == 3 || wireframe_, wireframe_), false);
+                draw(entry, mat, mainPipelines_->select(true, mat->doubleSided() || displayMode_ == 3 || wireframe_, wireframe_), false);
         }
     }
 }
@@ -1268,15 +1246,15 @@ void GltfSceneRenderer::onCleanup(VkDevice device) {
     if (!ctx_) return;
     ready_ = false;
 
-    mainPipelines_.destroy(device);
-    for (auto& pipeline : subsurfacePipelines_) pipeline.destroy(device);
+    mainPipelines_.reset();
+    for (auto& pipeline : subsurfacePipelines_) pipeline.reset();
     sampledLightPipelines_.destroy(device);
     sampledLightLayout_.destroy(device);
     sampledLightReady_=false;
     shadowPipeline_.destroy(device);
-    skinnedShadowPipeline_.destroy(device);
-    pickPipeline_.destroy(device);
-    pickPipelineDoubleSided_.destroy(device);
+    skinnedShadowPipeline_.reset();
+    pickPipeline_.reset();
+    pickPipelineDoubleSided_.reset();
     if (skybox_) { skybox_->destroy(device); skybox_.reset(); }
 
     for (auto& entry : primitives_) entry->mesh.destroy(device);
@@ -1296,21 +1274,9 @@ void GltfSceneRenderer::onCleanup(VkDevice device) {
     // Real IBL (if any was computed)
     if (iblResult_.isValid()) iblPrecomputer_.destroy(device, iblResult_);
 
-    // Fallback resources
-    if (zeroArrayView_)   vkDestroyImageView(device, zeroArrayView_, nullptr);
-    if (zeroArrayImage_)  vkDestroyImage(device, zeroArrayImage_, nullptr);
-    if (zeroArrayMemory_) vkFreeMemory(device, zeroArrayMemory_, nullptr);
-    zeroArrayView_   = VK_NULL_HANDLE;
-    zeroArrayImage_  = VK_NULL_HANDLE;
-    zeroArrayMemory_ = VK_NULL_HANDLE;
-    destroyFallbackCube(device);
-    if (fallbackSampler_.isValid()) fallbackSampler_.destroy(device);
-    if (fallbackView_)   vkDestroyImageView(device, fallbackView_, nullptr);
-    if (fallbackImage_)  vkDestroyImage(device, fallbackImage_, nullptr);
-    if (fallbackMemory_) vkFreeMemory(device, fallbackMemory_, nullptr);
-    fallbackView_   = VK_NULL_HANDLE;
-    fallbackImage_  = VK_NULL_HANDLE;
-    fallbackMemory_ = VK_NULL_HANDLE;
+    // Fallback resources (shared ones belong to the host)
+    fallbacks_ = nullptr;
+    ownResources_.destroy(device);
 
     for (int f = 0; f < MAX_FRAMES; ++f) {
         globalUbos_[f].destroy(device);
@@ -1318,7 +1284,6 @@ void GltfSceneRenderer::onCleanup(VkDevice device) {
         scalarBuffers_[f].destroy(device);
         lightUbos_[f].destroy(device);
     }
-    emptyShadowBlock_.destroy(device);
 
     auxiliaryPool_.destroy(device);
     for(auto& entry:auxiliaryViews_)if(entry)entry->uniform.destroy(device);
@@ -1368,7 +1333,7 @@ void GltfSceneRenderer::refreshAuxiliaryViews() {
 void GltfSceneRenderer::renderAuxiliaryInstances(VkCommandBuffer cmd,uint32_t slot,const std::vector<glm::mat4>& matrices) {
     if(!ready_ || !visible_ || slot>=auxiliaryViews_.size() || !auxiliaryViews_[slot])return;
     auto set=auxiliaryViews_[slot]->set;
-    vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,mainPipelines_.layout(),0,1,&set,0,nullptr);
+    vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,mainPipelines_->layout(),0,1,&set,0,nullptr);
     const auto previousEye=extEye_;const bool previousOverride=useExternalCamera_;
     extEye_=auxiliaryViews_[slot]->eye;useExternalCamera_=true;
     for(const auto& model:matrices)renderPrimitivesWithModel(cmd,0,model,false,nullptr,DrawFilter::SkipRefractive);   // glass needs the glass pass, which has no mirror/water equivalent

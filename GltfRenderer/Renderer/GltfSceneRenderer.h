@@ -13,6 +13,7 @@
 #include "GltfMainPipelines.h"
 #include "GltfSampledLight.h"
 #include "GltfPipelineVariantPool.h"
+#include "GltfSharedResources.h"
 #include "../Gltf/GltfDocument.h"
 #include "../IBL/GltfIBLPrecomputer.h"
 #include "../../../CGLib/VulkanGraphics/VulkanBuffer.h"
@@ -85,6 +86,10 @@ namespace Phantom::Gltf
         // GPU) once. The caller owns *shared and keeps it alive as long as this renderer; after changing it, call setEnvironment()
         // again so the descriptor sets are rewritten. nullptr (default) keeps the private copy. Call before onInit()/setEnvironment().
         void setSharedIBL(const GltfIBLPrecomputer::Result* shared) { sharedIbl_ = shared; }
+
+        // Share the fallback textures and pipelines with other renderers of the same device (see GltfSharedResources). The
+        // caller keeps *shared alive until this renderer is cleaned up. nullptr (default) keeps a private set. Call before onInit().
+        void setSharedResources(GltfSharedResources* shared) { sharedResources_ = shared; }
 
         // Distance fog for shaders that read it (LightBufferGpu::fog): linear colour, extinction per world unit at height 0
         // (0 = off, the default) and how fast it thins with height. Takes effect at the next setPunctualLights().
@@ -272,7 +277,7 @@ namespace Phantom::Gltf
         // 3 winding (front green, back red; draws both sides), 4 checker (UV checker, lit by N.V).
         void setDisplayMode(int v) { displayMode_ = v; }
         int  getDisplayMode() const { return displayMode_; }
-        bool wireframeAvailable() const { return mainPipelines_.wireframeAvailable(); }
+        bool wireframeAvailable() const { return mainPipelines_ && mainPipelines_->wireframeAvailable(); }
 
         // --- Skybox (Phase 4B, background display of the environment cubemap) ---
         // Draws the same cubemap setEnvironment() bound (IBL and the skybox always show the same
@@ -375,7 +380,7 @@ namespace Phantom::Gltf
         void createSkinnedShadowPipeline(VkRenderPass shadowRenderPass, bool includeTangent);
         // depthOnly: the render pass has no colour attachment (ShadowArrayPass).
         void createSkinnedShadowPipeline(VkRenderPass shadowRenderPass, bool includeTangent, bool depthOnly);
-        bool hasSkinnedShadowPipeline() const { return skinnedShadowPipeline_.getPipeline() != VK_NULL_HANDLE; }
+        bool hasSkinnedShadowPipeline() const { return skinnedShadowPipeline_ != nullptr; }
         void renderSkinnedShadowCasters(VkCommandBuffer cmd, const glm::mat4& lightVP, uint32_t frameIndex);
 
         // Object-ID (picking) variant of the skinned shadow caster: the same vertex inputs (skinning + morph from the
@@ -384,7 +389,7 @@ namespace Phantom::Gltf
         // firstInstance = token), so the push constants stay {viewProjection, model}. Material descriptors supply alpha;
         // single-sided materials use cullMode_, double-sided materials disable culling, independently of display mode.
         bool createPickPipeline(VkRenderPass pickRenderPass, const std::vector<uint32_t>& vertSpv, const std::vector<uint32_t>& fragSpv);
-        bool hasPickPipeline() const { return pickPipeline_.getPipeline() != VK_NULL_HANDLE; }
+        bool hasPickPipeline() const { return pickPipeline_ != nullptr; }
         // Draws every primitive once per entry of `modelMatrices` with token tokens[i] (0 = skip that entry). Call inside
         // the pick render pass, after onUpdate() of the frame (the global descriptor set carries the instance data).
         void renderPickInstances(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& viewProjection,
@@ -545,7 +550,7 @@ namespace Phantom::Gltf
         // instead, since a MASK'd surface is still either fully opaque or invisible per-fragment).
         bool wireframe_ = false;
         int  displayMode_ = 0;
-        GltfMainPipelines mainPipelines_;
+        std::shared_ptr<GltfMainPipelines> mainPipelines_;
         GltfMainPipelines sampledLightPipelines_;
         Phantom::VKG::VulkanDescriptorSetLayout sampledLightLayout_;
         bool sampledLightReady_ = false;
@@ -563,15 +568,14 @@ namespace Phantom::Gltf
 
         // Shadow mapping (Phase C)
         Phantom::VKG::VulkanPipeline shadowPipeline_; // depth-only, push-constant lightVP only
-        Phantom::VKG::VulkanPipeline skinnedShadowPipeline_; // see createSkinnedShadowPipeline()
-        Phantom::VKG::VulkanPipeline pickPipeline_;          // see createPickPipeline(): single-sided materials (cullMode_)
-        Phantom::VKG::VulkanPipeline pickPipelineDoubleSided_; // double-sided materials (no culling)
+        std::shared_ptr<Phantom::VKG::VulkanPipeline> skinnedShadowPipeline_; // see createSkinnedShadowPipeline()
+        std::shared_ptr<Phantom::VKG::VulkanPipeline> pickPipeline_;          // see createPickPipeline(): single-sided materials (cullMode_)
+        std::shared_ptr<Phantom::VKG::VulkanPipeline> pickPipelineDoubleSided_; // double-sided materials (no culling)
         VkImageView shadowView_     = VK_NULL_HANDLE;
         VkSampler   shadowSampler_  = VK_NULL_HANDLE;
         VkImageView  shadowArrayView_    = VK_NULL_HANDLE; // see setShadowMaps()
         VkBuffer     shadowBlock_        = VK_NULL_HANDLE;
         VkDeviceSize shadowBlockSize_    = 0;
-        Phantom::VKG::VulkanBuffer emptyShadowBlock_;     // zeroed fallback: no light has an extra map
         glm::mat4   shadowVP_       = glm::mat4(1.f);
         int         shadowEnabled_  = 0;
         float       shadowBias_     = 0.0025f;
@@ -582,9 +586,6 @@ namespace Phantom::Gltf
         VkSampler      volumeShadowSampler_  = VK_NULL_HANDLE;
         glm::mat4      volumeShadowVP_       = glm::mat4(1.f);
         glm::vec4      volumeShadowParams_   = glm::vec4(0.f);
-        VkImage        zeroArrayImage_       = VK_NULL_HANDLE; // 1x1 zero-density fallback
-        VkDeviceMemory zeroArrayMemory_      = VK_NULL_HANDLE;
-        VkImageView    zeroArrayView_        = VK_NULL_HANDLE;
 
         // Geometry per primitive
         struct PrimitiveEntry {
@@ -660,16 +661,11 @@ namespace Phantom::Gltf
         Phantom::VKG::VulkanPipelineCache materialPipelineCache_; // persists on destroy() when a dir was given
         std::string      materialPipelineCacheDir_; // see setMaterialShaderCacheDir()
 
-        // Shared fallback 2D texture (1x1 white) — also used as brdfLUT fallback
-        VkImage        fallbackImage_ = VK_NULL_HANDLE;
-        VkDeviceMemory fallbackMemory_ = VK_NULL_HANDLE;
-        VkImageView    fallbackView_ = VK_NULL_HANDLE;
-        Phantom::VKG::VulkanSampler fallbackSampler_;
-
-        // Fallback cube image (1x1 white) for IBL bindings when useIBL=0
-        VkImage        fallbackCubeImage_ = VK_NULL_HANDLE;
-        VkDeviceMemory fallbackCubeMem_ = VK_NULL_HANDLE;
-        VkImageView    fallbackCubeView_ = VK_NULL_HANDLE;
+        // Fallback textures and pipelines: sharedResources_ when the host set one, otherwise the private set.
+        GltfSharedResources* sharedResources_ = nullptr;
+        GltfSharedResources  ownResources_;
+        GltfSharedResources& resources() { return sharedResources_ ? *sharedResources_ : ownResources_; }
+        const GltfSharedResources::Fallbacks* fallbacks_ = nullptr; // set in onInit()
 
         glm::vec3 cameraPosition() const;
 
@@ -689,7 +685,7 @@ namespace Phantom::Gltf
         void renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& model,
                                        bool sampledLight = false, GltfMainPipelines* separated = nullptr,
                                        DrawFilter filter = DrawFilter::All);
-        std::array<GltfMainPipelines,4> subsurfacePipelines_;
+        std::array<std::shared_ptr<GltfMainPipelines>,4> subsurfacePipelines_;
 
         // Shared body of renderShadowCasters()/renderShadowCasterInstances(): pushes {lightVP,
         // model} and draws every primitive's position-only geometry through shadowPipeline_.
@@ -698,10 +694,6 @@ namespace Phantom::Gltf
 
         // Descriptor layout helpers (document-independent, called once in onInit)
         void updateGlobalDescriptorSets(VkDevice device);
-
-        // Fallback resource helpers
-        void createFallbackCube(const Phantom::VKG::VulkanContext& ctx, const Phantom::VKG::VulkanCommandPool& pool);
-        void destroyFallbackCube(VkDevice device);
 
         // Document-lifecycle helpers
         void buildDocumentResources();
