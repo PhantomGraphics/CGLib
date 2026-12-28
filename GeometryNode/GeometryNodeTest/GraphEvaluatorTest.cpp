@@ -586,7 +586,7 @@ bool closedAndOriented(const Mesh& m) {
 }  // namespace
 
 TEST(Loft, MakesAClosedOutwardBody) {
-    LoftGraph l = loftGraph({{0, 1}, {1, 2}, {3, 1}});
+    LoftGraph l = loftGraph({{0.f, 1.f}, {1.f, 2.f}, {3.f, 1.f}});
     const auto r = evaluateGraph(l.g, reg(), EvalContext{});
     ASSERT_TRUE(r.success) << (r.diagnostics.empty() ? "" : r.diagnostics[0].message);
     EXPECT_TRUE(closedAndOriented(*r.geometry));
@@ -597,8 +597,8 @@ TEST(Loft, MakesAClosedOutwardBody) {
 }
 
 TEST(Loft, OrdersSectionsByPositionNotByConnection) {
-    const auto a = evaluateGraph(loftGraph({{0, 1}, {1, 2}, {3, 1}}).g, reg(), EvalContext{});
-    const auto b = evaluateGraph(loftGraph({{3, 1}, {0, 1}, {1, 2}}).g, reg(), EvalContext{});
+    const auto a = evaluateGraph(loftGraph({{0.f, 1.f}, {1.f, 2.f}, {3.f, 1.f}}).g, reg(), EvalContext{});
+    const auto b = evaluateGraph(loftGraph({{3.f, 1.f}, {0.f, 1.f}, {1.f, 2.f}}).g, reg(), EvalContext{});
     ASSERT_TRUE(a.success);
     ASSERT_TRUE(b.success);
     EXPECT_EQ(a.geometry->positions, b.geometry->positions);
@@ -606,7 +606,7 @@ TEST(Loft, OrdersSectionsByPositionNotByConnection) {
 }
 
 TEST(Loft, SmoothInterpolationDoesNotOvershootTheSections) {
-    LoftGraph l = loftGraph({{0, 1}, {0.2f, 3}, {4, 3}, {5, 2}});
+    LoftGraph l = loftGraph({{0.f, 1.f}, {0.2f, 3.f}, {4.f, 3.f}, {5.f, 2.f}});
     const auto r = evaluateGraph(l.g, reg(), EvalContext{});
     ASSERT_TRUE(r.success);
     const Bounds b = computeBounds(*r.geometry);
@@ -615,7 +615,7 @@ TEST(Loft, SmoothInterpolationDoesNotOvershootTheSections) {
 }
 
 TEST(Loft, MirroredSectionStillFacesOutward) {
-    LoftGraph l = loftGraph({{0, 1}, {1, 1}});
+    LoftGraph l = loftGraph({{0.f, 1.f}, {1.f, 1.f}});
     const NodeId mirror = addNode(l.g, "TransformGeometry").id;
     setParam(*l.g.findNode(mirror), "Scale", Vec3{1, 1, -1});
     l.g.links.erase(l.g.links.begin());
@@ -627,15 +627,15 @@ TEST(Loft, MirroredSectionStillFacesOutward) {
 }
 
 TEST(Loft, RejectsBadInput) {
-    EXPECT_FALSE(evaluateGraph(loftGraph({{0, 1}}).g, reg(), EvalContext{}).success);
-    EXPECT_FALSE(evaluateGraph(loftGraph({{0, 1}, {0, 2}}).g, reg(), EvalContext{}).success);
-    EXPECT_FALSE(evaluateGraph(loftGraph({{0, 1}, {1, 0}}).g, reg(), EvalContext{}).success);
+    EXPECT_FALSE(evaluateGraph(loftGraph({{0.f, 1.f}}).g, reg(), EvalContext{}).success);
+    EXPECT_FALSE(evaluateGraph(loftGraph({{0.f, 1.f}, {0.f, 2.f}}).g, reg(), EvalContext{}).success);
+    EXPECT_FALSE(evaluateGraph(loftGraph({{0.f, 1.f}, {1.f, 0.f}}).g, reg(), EvalContext{}).success);
 
-    LoftGraph mismatch = loftGraph({{0, 1}, {1, 1}});
+    LoftGraph mismatch = loftGraph({{0.f, 1.f}, {1.f, 1.f}});
     setParam(*mismatch.g.findNode(mismatch.sections[1]), "Segments", int32_t(16));
     EXPECT_FALSE(evaluateGraph(mismatch.g, reg(), EvalContext{}).success);
 
-    LoftGraph faces = loftGraph({{0, 1}, {1, 1}});
+    LoftGraph faces = loftGraph({{0.f, 1.f}, {1.f, 1.f}});
     const NodeId box = addNode(faces.g, "Box").id;
     addLink(faces.g, box, "Geometry", faces.loft, "Sections");
     EXPECT_FALSE(evaluateGraph(faces.g, reg(), EvalContext{}).success);
