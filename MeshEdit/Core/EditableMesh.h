@@ -78,6 +78,9 @@ namespace Phantom::MeshEdit {
 	// quads). Fills n and returns its length (twice the area); 0 if a vertex of the loop is missing.
 	float newellNormal(const EditableMesh& mesh, const EditableFace& face, float n[3]);
 
+	// "(x, y, z)" in mesh space, for error messages that have to say where the problem is.
+	std::string describePosition(double x, double y, double z);
+
 	// Next value of the process-wide revision counter (thread-safe, starts at 1).
 	uint64_t nextEditableRevision();
 

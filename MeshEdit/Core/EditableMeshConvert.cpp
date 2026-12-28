@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <string>
@@ -108,7 +109,13 @@ bool makeEditableFromMeshData(const MeshData& src, EditableMesh& out, std::strin
 	m.rebuildEdges();
 	m.revision = nextEditableRevision();
 	std::string why;
-	if (!m.validate(&why)) { fail(error, "the mesh is not a clean manifold surface (" + why + ")"); return false; }
+	if (!m.validate(&why)) {
+		// The welding above can itself join parts that only touch (thin feather roots, a tail tip), so say its distance.
+		char weld[32];
+		std::snprintf(weld, sizeof weld, "%.3g", eps);
+		fail(error, "the mesh is not a clean manifold surface (" + why + "); vertices closer than " + weld + " are welded into one");
+		return false;
+	}
 	if (droppedTriangles) *droppedTriangles = dropped;
 	out = std::move(m);
 	return true;

@@ -198,7 +198,7 @@ std::set<size_t> neighbors(size_t id, const std::vector<Vertex>& v, const std::v
 
 bool reduceMesh(const EditableMesh& input, const MeshReductionOptions& options,
                 EditableMesh& output, MeshReductionReport& report, std::string* error) {
-    auto fail = [&](const char* message) { if (error) *error = message; return false; };
+    auto fail = [&](const std::string& message) { if (error) *error = message; return false; };
     if (!std::isfinite(options.ratio) || options.ratio <= 0 || options.ratio > 1 ||
         (options.targetTriangles && options.ratio != .5) || !options.maxInputTriangles)
         return fail("Invalid reduction options (choose ratio in (0,1] or a positive triangle target)");
@@ -231,15 +231,22 @@ bool reduceMesh(const EditableMesh& input, const MeshReductionOptions& options,
         Vertex work; work.id = v.id; work.p = (V(v.pos[0], v.pos[1], v.pos[2]) - center) / scale;
         vertices.push_back(std::move(work));
     }
+    // The working positions are centred and scaled; messages name the place in the caller's coordinates.
+    auto where = [&](const auto& positions) {
+        V sum(0);
+        for (const auto& p : positions) sum += p;
+        const V at = sum / double(positions.size()) * scale + center;
+        return describePosition(at.x, at.y, at.z);
+    };
     std::vector<Face> faces;
     for (const auto& f : input.faces) {
         std::vector<V> p;
         for (const auto& c : f.loop) p.push_back(vertices[indices.find(c.vertex)->second].p);
         V n(0); for (size_t k = 0; k < p.size(); ++k) n += glm::cross(p[k], p[(k + 1) % p.size()]);
         const double length = glm::length(n);
-        if (length <= epsilon * epsilon) return fail("Reduction input has a degenerate face");
+        if (length <= epsilon * epsilon) return fail("Reduction input has a degenerate face at " + where(p));
         n /= length;
-        for (const auto& q : p) if (std::abs(glm::dot(n, q - p[0])) > 1e-7) return fail("Reduction requires planar quads");
+        for (const auto& q : p) if (std::abs(glm::dot(n, q - p[0])) > 1e-7) return fail("Reduction requires planar quads (bent face at " + where(p) + ")");
         std::vector<std::array<size_t, 3>> triangles;
         if (!detail::triangulatePlanarBoundary(p, n, epsilon, budget.left, triangles)) return fail("Reduction triangulation failed or work limit exceeded");
         // Account for the shared triangulator's direct budget consumption.
@@ -275,7 +282,7 @@ bool reduceMesh(const EditableMesh& input, const MeshReductionOptions& options,
     // Edge-manifold validation alone does not reject disconnected vertex fans.
     for (size_t i = 0; i < vertices.size(); ++i) {
         const auto& fs = vertices[i].faces;
-        if (fs.empty()) return fail("Reduction input contains isolated vertices");
+        if (fs.empty()) return fail("Reduction input contains isolated vertices at " + where(std::array<V, 1>{vertices[i].p}));
         std::set<size_t> seen; std::vector<size_t> pending{*fs.begin()};
         while (!pending.empty()) {
             if (!budget.tick()) return fail("Reduction work limit exceeded");
@@ -284,20 +291,23 @@ bool reduceMesh(const EditableMesh& input, const MeshReductionOptions& options,
             for (size_t v : faces[f].v) if (v != i)
                 for (size_t next : edges.find(edge(i, v))->second) if (!seen.count(next)) pending.push_back(next);
         }
-        if (seen.size() != fs.size()) return fail("Reduction input has disconnected vertex fans");
+        if (seen.size() != fs.size()) return fail("Reduction input has disconnected vertex fans at " + where(std::array<V, 1>{vertices[i].p}));
     }
     Tree tree(faces, vertices, budget);
     if (!budget.left) return fail("Reduction work limit exceeded");
     for (size_t i = 0; i < faces.size(); ++i) {
         bool intersection = false;
+        size_t other = 0;
         const auto p = points(faces[i], vertices);
         const bool ok = tree.query(bounds(p), [&](size_t j) {
             if (j <= i) return true;
             if (!budget.tick()) return false;
             intersection = intersects(faces[i], p, faces[j], points(faces[j], vertices));
+            if (intersection) other = j;
             return !intersection;
         });
-        if (!ok) return fail(intersection ? "Reduction input self-intersects or touches without shared topology" : "Reduction work limit exceeded");
+        if (!ok) return fail(intersection ? "Reduction input self-intersects or touches without shared topology (triangle near " + where(p) +
+            " meets triangle near " + where(points(faces[other], vertices)) + ")" : std::string("Reduction work limit exceeded"));
     }
     std::priority_queue<Candidate> queue;
     auto enqueue = [&](size_t a, size_t b) {

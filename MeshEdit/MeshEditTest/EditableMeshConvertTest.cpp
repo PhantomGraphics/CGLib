@@ -69,6 +69,9 @@ TEST(EditableMeshConvert, NonManifoldAndEmptyMeshesAreRefusedWithAReason) {
     EditableMesh e; std::string error;
     EXPECT_FALSE(makeEditableFromMeshData(m, e, &error));
     EXPECT_NE(std::string::npos, error.find("manifold"));
+    // The message says where to look and why nearby parts may have joined.
+    EXPECT_NE(std::string::npos, error.find("(0, 0, 0) to (1, 0, 0)")) << error;
+    EXPECT_NE(std::string::npos, error.find("welded")) << error;
     EXPECT_FALSE(makeEditableFromMeshData(MeshData{}, e, &error));
 }
 

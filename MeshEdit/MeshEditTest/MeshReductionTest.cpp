@@ -102,7 +102,12 @@ TEST(MeshReduction, RejectsSelfIntersectionAndDisconnectedVertexFan) {
     m.vertices[0].pos[0] = .8f; m.vertices[0].pos[2] = .8f;
     EditableMesh out;
     MeshReductionReport report;
-    EXPECT_FALSE(reduceMesh(m, {}, out, report));
+    std::string error;
+    EXPECT_FALSE(reduceMesh(m, {}, out, report, &error));
+    // The message names the two places in the mesh's own coordinates, not the reducer's normalised ones.
+    EXPECT_NE(std::string::npos, error.find("self-intersects")) << error;
+    EXPECT_NE(std::string::npos, error.find("triangle near (")) << error;
+    std::printf("[Reduction] %s\n", error.c_str());
 }
 
 TEST(MeshReduction, AttributeDiscontinuitiesAreFixedAndComponentsStaySeparate) {

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstring>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <utility>
@@ -20,7 +21,32 @@ void fail(std::string* error, const std::string& message) {
 
 std::pair<uint32_t, uint32_t> undirected(uint32_t a, uint32_t b) { return a < b ? std::make_pair(a, b) : std::make_pair(b, a); }
 
+// Where a face is (its corner centre) and where an edge is (both ends), for error messages.
+std::string describeFace(const EditableMesh& m, const EditableFace& f) {
+	double sum[3] = { 0, 0, 0 };
+	size_t count = 0;
+	for (const auto& c : f.loop)
+		if (const EditableVertex* v = m.findVertex(c.vertex)) {
+			for (int k = 0; k < 3; ++k) sum[k] += v->pos[k];
+			++count;
+		}
+	return count ? describePosition(sum[0] / count, sum[1] / count, sum[2] / count) : std::string("an unknown position");
+}
+
+std::string describeEdge(const EditableMesh& m, uint32_t a, uint32_t b) {
+	const EditableVertex* p = m.findVertex(a);
+	const EditableVertex* q = m.findVertex(b);
+	if (!p || !q) return "an unknown position";
+	return describePosition(p->pos[0], p->pos[1], p->pos[2]) + " to " + describePosition(q->pos[0], q->pos[1], q->pos[2]);
+}
+
 } // namespace
+
+std::string describePosition(double x, double y, double z) {
+	char text[96];
+	std::snprintf(text, sizeof text, "(%.5g, %.5g, %.5g)", x, y, z);
+	return text;
+}
 
 // Newell's method: for a planar loop this is the outward normal scaled by twice the area; also valid for slightly
 // non-planar quads. Returns its length (twice the area).
@@ -127,17 +153,17 @@ bool EditableMesh::validate(std::string* error) const {
 			if (c.hasNormal && !finite3(c.normal)) { fail(error, label + " has a non-finite normal"); return false; }
 		}
 		float n[3];
-		if (!(newellNormal(*this, f, n) > 1e-12f)) { fail(error, label + " is degenerate (zero area)"); return false; }
+		if (!(newellNormal(*this, f, n) > 1e-12f)) { fail(error, label + " is degenerate (zero area) at " + describeFace(*this, f)); return false; }
 
 		const size_t count = f.loop.size();
 		for (size_t i = 0; i < count; ++i) {
 			const uint32_t a = f.loop[i].vertex, b = f.loop[(i + 1) % count].vertex;
 			if (!directedUse.insert({ a, b }).second) {
-				fail(error, "edge " + std::to_string(a) + "->" + std::to_string(b) + " is used twice in the same direction (inconsistent winding)");
+				fail(error, "edge " + std::to_string(a) + "->" + std::to_string(b) + " is used twice in the same direction (inconsistent winding) at " + describeEdge(*this, a, b));
 				return false;
 			}
 			if (++undirectedUse[undirected(a, b)] > 2) {
-				fail(error, "edge " + std::to_string(a) + "-" + std::to_string(b) + " is shared by more than two faces (non-manifold)");
+				fail(error, "edge " + std::to_string(a) + "-" + std::to_string(b) + " is shared by more than two faces (non-manifold) at " + describeEdge(*this, a, b));
 				return false;
 			}
 		}
@@ -163,7 +189,7 @@ bool EditableMesh::validateGeometry(std::string* error) const {
 		if (!finite3(v.pos)) { fail(error, "vertex " + std::to_string(v.id) + " has a non-finite position"); return false; }
 	for (const auto& f : faces) {
 		float n[3];
-		if (!(newellNormal(*this, f, n) > 1e-12f)) { fail(error, "face " + std::to_string(f.id) + " is degenerate (zero area)"); return false; }
+		if (!(newellNormal(*this, f, n) > 1e-12f)) { fail(error, "face " + std::to_string(f.id) + " is degenerate (zero area) at " + describeFace(*this, f)); return false; }
 	}
 	return true;
 }
