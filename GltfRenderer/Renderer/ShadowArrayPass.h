@@ -29,7 +29,15 @@ public:
     void destroy(const Phantom::VKG::VulkanContext& ctx);
 
     void begin(VkCommandBuffer cmd, uint32_t layer) const;
+    // As begin, but keeps the depth already in the layer. Only for a layer that copyLayer has just filled.
+    void beginKeep(VkCommandBuffer cmd, uint32_t layer) const;
     void end(VkCommandBuffer cmd) const;
+
+    // Copying a finished layer (begun and ended) lets a caller keep casters that do not move and draw the others over them.
+    // prepareCopySource once after rendering a layer of `this`; copyLayer as often as wanted while it is not rendered again.
+    // The destination layer is left ready for beginKeep, which must follow. Both arrays have the same size.
+    void prepareCopySource(VkCommandBuffer cmd, uint32_t layer) const;
+    void copyLayer(VkCommandBuffer cmd, uint32_t layer, const ShadowArrayPass& source, uint32_t sourceLayer) const;
 
     VkRenderPass getRenderPass() const { return renderPass_; }
     VkImageView  getArrayView() const { return arrayView_; }
@@ -41,10 +49,13 @@ public:
 
 private:
     struct Layer { VkImageView view = VK_NULL_HANDLE; VkFramebuffer framebuffer = VK_NULL_HANDLE; };
+    bool createRenderPass(VkDevice device, bool keep, VkRenderPass& pass) const;
+    void beginPass(VkCommandBuffer cmd, VkRenderPass pass, uint32_t layer) const;
     bool createImages(const Phantom::VKG::VulkanContext& ctx, uint32_t size, uint32_t layers);
     void destroyImages(VkDevice device);
 
     VkRenderPass renderPass_ = VK_NULL_HANDLE;
+    VkRenderPass keepPass_ = VK_NULL_HANDLE;   // compatible with renderPass_: same pipelines and framebuffers
     VkImage image_ = VK_NULL_HANDLE;
     VkDeviceMemory memory_ = VK_NULL_HANDLE;
     VkImageView arrayView_ = VK_NULL_HANDLE;

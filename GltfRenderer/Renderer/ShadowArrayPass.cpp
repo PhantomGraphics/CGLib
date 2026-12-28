@@ -15,14 +15,27 @@ bool ShadowArrayPass::create(const Phantom::VKG::VulkanContext& ctx, uint32_t si
     destroy(ctx);
     VkDevice device = ctx.getDevice();
 
+    if (!createRenderPass(device, false, renderPass_) || !createRenderPass(device, true, keepPass_)) {
+        destroy(ctx);
+        return false;
+    }
+    if (!sampler_.create(device, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE) || !createImages(ctx, size, layers)) {
+        destroy(ctx);
+        return false;
+    }
+    return true;
+}
+
+bool ShadowArrayPass::createRenderPass(VkDevice device, bool keep, VkRenderPass& pass) const
+{
     VkAttachmentDescription depth{};
     depth.format         = kDepthFormat;
     depth.samples        = VK_SAMPLE_COUNT_1_BIT;
-    depth.loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.loadOp         = keep ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
     depth.storeOp        = VK_ATTACHMENT_STORE_OP_STORE;
     depth.stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    depth.initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED;
+    depth.initialLayout  = keep ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
     depth.finalLayout    = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
     VkAttachmentReference reference{ 0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
 
@@ -51,13 +64,9 @@ bool ShadowArrayPass::create(const Phantom::VKG::VulkanContext& ctx, uint32_t si
     info.pSubpasses      = &subpass;
     info.dependencyCount = 2;
     info.pDependencies   = deps;
-    if (vkCreateRenderPass(device, &info, nullptr, &renderPass_) != VK_SUCCESS) {
+    if (vkCreateRenderPass(device, &info, nullptr, &pass) != VK_SUCCESS) {
         std::fprintf(stderr, "[ShadowArrayPass] render pass creation failed\n");
-        renderPass_ = VK_NULL_HANDLE;
-        return false;
-    }
-    if (!sampler_.create(device, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE) || !createImages(ctx, size, layers)) {
-        destroy(ctx);
+        pass = VK_NULL_HANDLE;
         return false;
     }
     return true;
@@ -86,7 +95,8 @@ bool ShadowArrayPass::createImages(const Phantom::VKG::VulkanContext& ctx, uint3
     image.arrayLayers = layers;
     image.format      = kDepthFormat;
     image.tiling      = VK_IMAGE_TILING_OPTIMAL;
-    image.usage       = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    image.usage       = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+                      | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     image.samples     = VK_SAMPLE_COUNT_1_BIT;
     if (vkCreateImage(device, &image, nullptr, &image_) != VK_SUCCESS) { image_ = VK_NULL_HANDLE; destroyImages(device); return false; }
     VkMemoryRequirements requirements;
@@ -150,14 +160,20 @@ void ShadowArrayPass::destroy(const Phantom::VKG::VulkanContext& ctx)
     if (sampler_.isValid()) sampler_.destroy(device);
     if (renderPass_) vkDestroyRenderPass(device, renderPass_, nullptr);
     renderPass_ = VK_NULL_HANDLE;
+    if (keepPass_) vkDestroyRenderPass(device, keepPass_, nullptr);
+    keepPass_ = VK_NULL_HANDLE;
 }
 
-void ShadowArrayPass::begin(VkCommandBuffer cmd, uint32_t layer) const
+void ShadowArrayPass::begin(VkCommandBuffer cmd, uint32_t layer) const { beginPass(cmd, renderPass_, layer); }
+
+void ShadowArrayPass::beginKeep(VkCommandBuffer cmd, uint32_t layer) const { beginPass(cmd, keepPass_, layer); }
+
+void ShadowArrayPass::beginPass(VkCommandBuffer cmd, VkRenderPass pass, uint32_t layer) const
 {
     VkClearValue clear{};
     clear.depthStencil = { 1.f, 0 };
     VkRenderPassBeginInfo info{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
-    info.renderPass        = renderPass_;
+    info.renderPass        = pass;
     info.framebuffer       = layers_[layer].framebuffer;
     info.renderArea.extent = { size_, size_ };
     info.clearValueCount   = 1;
@@ -167,6 +183,46 @@ void ShadowArrayPass::begin(VkCommandBuffer cmd, uint32_t layer) const
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     const VkRect2D scissor{ { 0, 0 }, { size_, size_ } };
     vkCmdSetScissor(cmd, 0, 1, &scissor);
+}
+
+namespace {
+void layerBarrier(VkCommandBuffer cmd, VkImage image, uint32_t layer, VkImageLayout from, VkImageLayout to,
+                  VkPipelineStageFlags srcStage, VkAccessFlags srcAccess, VkPipelineStageFlags dstStage, VkAccessFlags dstAccess)
+{
+    VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+    barrier.oldLayout = from;
+    barrier.newLayout = to;
+    barrier.srcAccessMask = srcAccess;
+    barrier.dstAccessMask = dstAccess;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, layer, 1 };
+    vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+}
+constexpr VkPipelineStageFlags kDepthStages = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+}
+
+void ShadowArrayPass::prepareCopySource(VkCommandBuffer cmd, uint32_t layer) const
+{
+    layerBarrier(cmd, image_, layer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        kDepthStages | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+}
+
+void ShadowArrayPass::copyLayer(VkCommandBuffer cmd, uint32_t layer, const ShadowArrayPass& source, uint32_t sourceLayer) const
+{
+    // The old contents are replaced whole, so the old layout does not matter.
+    layerBarrier(cmd, image_, layer, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        kDepthStages | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkImageCopy region{};
+    region.srcSubresource = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, sourceLayer, 1 };
+    region.dstSubresource = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, layer, 1 };
+    region.extent = { size_, size_, 1 };
+    vkCmdCopyImage(cmd, source.image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    layerBarrier(cmd, image_, layer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+        kDepthStages, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
 }
 
 void ShadowArrayPass::end(VkCommandBuffer cmd) const { vkCmdEndRenderPass(cmd); }
