@@ -61,6 +61,10 @@ namespace Phantom::Gltf
             bool alphaMaskedSkinnedShadows = false; // shadow shader samples material set 1; legacy shaders remain compatible
             std::vector<uint32_t> skinnedShadowVertSpv; // optional: shadow caster that applies the BoneUBO (set 0 binding 5)
             std::vector<uint32_t> sampledLightFragSpv; // optional ensemble surface-light variant
+            // Optional: vertSpv / skinnedShadowVertSpv compiled to read the model matrix from a per-instance
+            // vertex attribute (mat4 at location 8, binding 1) instead of the push constant. See renderInstanced().
+            std::vector<uint32_t> instancedVertSpv;
+            std::vector<uint32_t> instancedShadowVertSpv;
         };
 
         GltfSceneRenderer() = default;
@@ -145,6 +149,21 @@ namespace Phantom::Gltf
         // modelMatrices is empty. Draws the skybox (if enabled) exactly once, not once per instance
         // -- it is a background, not per-instance geometry.
         void renderInstances(VkCommandBuffer cmd, uint32_t frameIndex, const std::vector<glm::mat4>& modelMatrices);
+
+        // --- GPU instancing: one draw call per primitive for `count` copies ---
+        // `buffer` holds tightly packed glm::mat4 (what renderInstances() would push) from `offset`.
+        struct InstanceRange { VkBuffer buffer = VK_NULL_HANDLE; VkDeviceSize offset = 0; uint32_t count = 0; };
+        // False when the shaders are missing or the materials need per-copy drawing (alpha blend, glass, shader
+        // overrides, wireframe, debug display): use renderInstances() then.
+        bool canDrawInstanced() const {
+            return ready_ && instancedPipelines_ && !hasBlendMaterials_ && !hasRefractiveMaterials_
+                && materialPipelineOverrides_.empty() && !wireframe_ && displayMode_ == 0;
+        }
+        bool canCastShadowsInstanced() const { return ready_ && instancedShadowPipeline_; }
+        void renderInstanced(VkCommandBuffer cmd, uint32_t frameIndex, const InstanceRange& instances);
+        void renderAuxiliaryInstanced(VkCommandBuffer cmd, uint32_t slot, const InstanceRange& instances);
+        void renderSkinnedShadowCastersInstanced(VkCommandBuffer cmd, const glm::mat4& lightVP, uint32_t frameIndex,
+                                                 const InstanceRange& instances);
 
         // Solid glass (GltfMaterial::refractive). While `active`, renderInstances() leaves the glass out and the caller draws it with
         // renderRefractiveInstances() inside a second pass over the same attachments, after copying the opaque colour into
@@ -569,6 +588,8 @@ namespace Phantom::Gltf
         // Shadow mapping (Phase C)
         Phantom::VKG::VulkanPipeline shadowPipeline_; // depth-only, push-constant lightVP only
         std::shared_ptr<Phantom::VKG::VulkanPipeline> skinnedShadowPipeline_; // see createSkinnedShadowPipeline()
+        std::shared_ptr<Phantom::VKG::VulkanPipeline> instancedShadowPipeline_; // its instanced counterpart
+        std::shared_ptr<GltfMainPipelines> instancedPipelines_;              // see renderInstanced()
         std::shared_ptr<Phantom::VKG::VulkanPipeline> pickPipeline_;          // see createPickPipeline(): single-sided materials (cullMode_)
         std::shared_ptr<Phantom::VKG::VulkanPipeline> pickPipelineDoubleSided_; // double-sided materials (no culling)
         VkImageView shadowView_     = VK_NULL_HANDLE;
@@ -684,13 +705,14 @@ namespace Phantom::Gltf
         // has. Does NOT touch the skybox -- callers draw it themselves, once, after their own loop.
         void renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& model,
                                        bool sampledLight = false, GltfMainPipelines* separated = nullptr,
-                                       DrawFilter filter = DrawFilter::All);
+                                       DrawFilter filter = DrawFilter::All, const InstanceRange* instances = nullptr);
         std::array<std::shared_ptr<GltfMainPipelines>,4> subsurfacePipelines_;
 
         // Shared body of renderShadowCasters()/renderShadowCasterInstances(): pushes {lightVP,
         // model} and draws every primitive's position-only geometry through shadowPipeline_.
         void renderShadowCastersWithModel(VkCommandBuffer cmd, const glm::mat4& lightVP, const glm::mat4& model,
-                                          VkPipelineLayout layout = VK_NULL_HANDLE, uint32_t frameIndex = 0);
+                                          VkPipelineLayout layout = VK_NULL_HANDLE, uint32_t frameIndex = 0,
+                                          const InstanceRange* instances = nullptr);
 
         // Descriptor layout helpers (document-independent, called once in onInit)
         void updateGlobalDescriptorSets(VkDevice device);

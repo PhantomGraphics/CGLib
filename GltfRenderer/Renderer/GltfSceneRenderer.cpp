@@ -224,6 +224,14 @@ void GltfSceneRenderer::applyObjectAnimation()
     }
 }
 
+// The per-instance model matrix of the instanced shaders: binding 1, one vec4 column per location 8..11.
+static void addInstanceMatrixInput(Phantom::VKG::PipelineConfig& cfg)
+{
+    cfg.bindingDescs.push_back({1, sizeof(glm::mat4), VK_VERTEX_INPUT_RATE_INSTANCE});
+    for (uint32_t column = 0; column < 4; ++column)
+        cfg.attrDescs.push_back({8 + column, 1, VK_FORMAT_R32G32B32A32_SFLOAT, column * static_cast<uint32_t>(sizeof(glm::vec4))});
+}
+
 // ============================================================
 //  IVkSubRenderer::onInit
 // ============================================================
@@ -284,6 +292,14 @@ void GltfSceneRenderer::onInit(Phantom::VKG::VulkanContext& ctx, const Phantom::
         std::fprintf(stderr, "[GltfSceneRenderer] main pipeline setup failed\n");
         onCleanup(device);
         return;
+    }
+
+    if (!shaders_.instancedVertSpv.empty()) {
+        auto instanced = cfg;
+        instanced.vertSpv = shaders_.instancedVertSpv;
+        addInstanceMatrixInput(instanced);
+        instancedPipelines_ = resources().mainPipelines(ctx, renderPass, instanced, cullMode_, false);
+        if (!instancedPipelines_) std::fprintf(stderr, "[GltfSceneRenderer] instanced pipeline setup failed; copies are drawn one by one\n");
     }
 
     if (!shaders_.sampledLightFragSpv.empty()) {
@@ -394,6 +410,39 @@ void GltfSceneRenderer::createSkinnedShadowPipeline(VkRenderPass shadowRenderPas
         VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4) * 2 } };
     if (depthOnly) cfg.colorAttachmentCount = 0;
     skinnedShadowPipeline_ = resources().pipeline(*ctx_, shadowRenderPass, cfg);
+    instancedShadowPipeline_.reset();
+    if (!shaders_.instancedShadowVertSpv.empty()) {
+        cfg.vertSpv = shaders_.instancedShadowVertSpv;
+        addInstanceMatrixInput(cfg);
+        instancedShadowPipeline_ = resources().pipeline(*ctx_, shadowRenderPass, cfg);
+    }
+}
+
+void GltfSceneRenderer::renderSkinnedShadowCastersInstanced(VkCommandBuffer cmd, const glm::mat4& lightVP, uint32_t frameIndex,
+                                                            const InstanceRange& instances)
+{
+    if (!canCastShadowsInstanced() || primitives_.empty() || !instances.count) return;
+    const VkPipelineLayout layout = instancedShadowPipeline_->getLayout();
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, instancedShadowPipeline_->getPipeline());
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
+    renderShadowCastersWithModel(cmd, lightVP, glm::mat4(1.f), layout, frameIndex, &instances);
+}
+
+void GltfSceneRenderer::renderInstanced(VkCommandBuffer cmd, uint32_t frameIndex, const InstanceRange& instances)
+{
+    if (!canDrawInstanced() || !visible_ || primitives_.empty() || !instances.count) return;
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            instancedPipelines_->layout(), 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
+    renderPrimitivesWithModel(cmd, frameIndex, glm::mat4(1.f), false, nullptr, DrawFilter::All, &instances);
+    if (useSkybox_ && skybox_ && skybox_->isValid()) skybox_->render(cmd, frameIndex); // once, as renderInstances() does
+}
+
+void GltfSceneRenderer::renderAuxiliaryInstanced(VkCommandBuffer cmd, uint32_t slot, const InstanceRange& instances)
+{
+    if (!canDrawInstanced() || !visible_ || !instances.count || slot >= auxiliaryViews_.size() || !auxiliaryViews_[slot]) return;
+    auto set = auxiliaryViews_[slot]->set;
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, instancedPipelines_->layout(), 0, 1, &set, 0, nullptr);
+    renderPrimitivesWithModel(cmd, 0, glm::mat4(1.f), false, nullptr, DrawFilter::All, &instances);
 }
 
 void GltfSceneRenderer::renderSkinnedShadowCasters(VkCommandBuffer cmd, const glm::mat4& lightVP, uint32_t frameIndex)
@@ -491,7 +540,8 @@ void GltfSceneRenderer::renderShadowCasterInstances(VkCommandBuffer cmd, const g
         renderShadowCastersWithModel(cmd, lightVP, model);
 }
 
-void GltfSceneRenderer::renderShadowCastersWithModel(VkCommandBuffer cmd, const glm::mat4& lightVP, const glm::mat4& model, VkPipelineLayout layout, uint32_t frameIndex)
+void GltfSceneRenderer::renderShadowCastersWithModel(VkCommandBuffer cmd, const glm::mat4& lightVP, const glm::mat4& model, VkPipelineLayout layout, uint32_t frameIndex,
+                                                     const InstanceRange* instances)
 {
     const std::array<glm::mat4, 2> push{ lightVP, model };
     if (layout == VK_NULL_HANDLE) layout = shadowPipeline_.getLayout();
@@ -500,7 +550,7 @@ void GltfSceneRenderer::renderShadowCastersWithModel(VkCommandBuffer cmd, const 
 
     for (auto& entry : primitives_) {
         if (nodeFilter_ >= 0 && entry->nodeIndex != nodeFilter_) continue;
-        if (shaders_.alphaMaskedSkinnedShadows && skinnedShadowPipeline_ && layout == skinnedShadowPipeline_->getLayout()) {
+        if (shaders_.alphaMaskedSkinnedShadows && (instances || (skinnedShadowPipeline_ && layout == skinnedShadowPipeline_->getLayout()))) {
             if (materials_.empty()) continue;
             const int index = entry->materialIndex >= 0 && entry->materialIndex < int(materials_.size()) ? entry->materialIndex : 0;
             const VkDescriptorSet material = materials_[index]->descriptorSet(frameIndex);
@@ -509,12 +559,14 @@ void GltfSceneRenderer::renderShadowCastersWithModel(VkCommandBuffer cmd, const 
         VkBuffer     vbuf   = entry->mesh.vertexBuffer();
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &vbuf, &offset);
+        if (instances) vkCmdBindVertexBuffers(cmd, 1, 1, &instances->buffer, &instances->offset);
+        const uint32_t copies = instances ? instances->count : 1;
 
         if (entry->mesh.hasIndices()) {
             vkCmdBindIndexBuffer(cmd, entry->mesh.indexBuffer(), 0, entry->mesh.indexType());
-            vkCmdDrawIndexed(cmd, entry->mesh.indexCount(), 1, 0, 0, 0);
+            vkCmdDrawIndexed(cmd, entry->mesh.indexCount(), copies, 0, 0, 0);
         } else {
-            vkCmdDraw(cmd, entry->mesh.vertexCount(), 1, 0, 0);
+            vkCmdDraw(cmd, entry->mesh.vertexCount(), copies, 0, 0);
         }
     }
 }
@@ -1136,8 +1188,9 @@ void GltfSceneRenderer::renderSampledLight(VkCommandBuffer cmd, uint32_t frameIn
 }
 
 void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& model,
-                                                bool sampledLight, GltfMainPipelines* separated, DrawFilter filter) {
-    auto& pipelines=separated?*separated:(sampledLight?sampledLightPipelines_:*mainPipelines_);
+                                                bool sampledLight, GltfMainPipelines* separated, DrawFilter filter,
+                                                const InstanceRange* instances) {
+    auto& pipelines=instances?*instancedPipelines_:separated?*separated:(sampledLight?sampledLightPipelines_:*mainPipelines_);
     // Recorded into the command buffer verbatim (unlike GlobalUBO::model, a single host-visible
     // value every draw recorded against this frame's descriptor set reads at *execution* time --
     // see setModelMatrix()'s comment) -- vkCmdPushConstants is what lets renderInstances() draw
@@ -1182,6 +1235,8 @@ void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t 
         VkBuffer     vbuf   = entry->mesh.vertexBuffer();
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &vbuf, &offset);
+        if (instances) vkCmdBindVertexBuffers(cmd, 1, 1, &instances->buffer, &instances->offset);
+        const uint32_t copies = instances ? instances->count : 1;
 
         // Phase 4C item 5 ("GPU marker"): label draws going through a .phmat override pipeline so
         // they stand out in a RenderDoc/Nsight/PIX capture -- no-op if VK_EXT_debug_utils isn't
@@ -1191,9 +1246,9 @@ void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t 
 
         if (entry->mesh.hasIndices()) {
             vkCmdBindIndexBuffer(cmd, entry->mesh.indexBuffer(), 0, entry->mesh.indexType());
-            vkCmdDrawIndexed(cmd, entry->mesh.indexCount(), 1, 0, 0, 0);
+            vkCmdDrawIndexed(cmd, entry->mesh.indexCount(), copies, 0, 0, 0);
         } else {
-            vkCmdDraw(cmd, entry->mesh.vertexCount(), 1, 0, 0);
+            vkCmdDraw(cmd, entry->mesh.vertexCount(), copies, 0, 0);
         }
 
         if (isPhmatOverride)
@@ -1247,6 +1302,8 @@ void GltfSceneRenderer::onCleanup(VkDevice device) {
     ready_ = false;
 
     mainPipelines_.reset();
+    instancedPipelines_.reset();
+    instancedShadowPipeline_.reset();
     for (auto& pipeline : subsurfacePipelines_) pipeline.reset();
     sampledLightPipelines_.destroy(device);
     sampledLightLayout_.destroy(device);
