@@ -53,16 +53,18 @@ private:
         const float fy = std::floor(y);
         const int xi = static_cast<int>(fx) & 255;
         const int yi = static_cast<int>(fy) & 255;
-        const float xf = x - fx;
-        const float yf = y - fy;
+        return blend(xi, xi + 1, yi, yi + 1, x - fx, y - fy);
+    }
+    // The cell between lattice columns x0, x1 and rows y0, y1 (all in 0..256).
+    float blend(int xi, int xj, int yi, int yj, float xf, float yf) const {
 
         const float u = fade(xf);
         const float v = fade(yf);
 
         const int aa = perm_[static_cast<size_t>(perm_[static_cast<size_t>(xi)] + yi)];
-        const int ab = perm_[static_cast<size_t>(perm_[static_cast<size_t>(xi)] + yi + 1)];
-        const int ba = perm_[static_cast<size_t>(perm_[static_cast<size_t>(xi + 1)] + yi)];
-        const int bb = perm_[static_cast<size_t>(perm_[static_cast<size_t>(xi + 1)] + yi + 1)];
+        const int ab = perm_[static_cast<size_t>(perm_[static_cast<size_t>(xi)] + yj)];
+        const int ba = perm_[static_cast<size_t>(perm_[static_cast<size_t>(xj)] + yi)];
+        const int bb = perm_[static_cast<size_t>(perm_[static_cast<size_t>(xj)] + yj)];
 
         const float x1 = lerp(grad(aa, xf, yf), grad(ba, xf - 1.0f, yf), u);
         const float x2 = lerp(grad(ab, xf, yf - 1.0f), grad(bb, xf - 1.0f, yf - 1.0f), u);
@@ -74,6 +76,18 @@ public:
     std::optional<float> sample2D(float x, float y) const {
         if (!validCoordinate(x) || !validCoordinate(y)) return std::nullopt;
         return sample(x,y);
+    }
+    // Noise that repeats every periodX, periodY lattice cells, so a period-sized square tiles without seams.
+    std::optional<float> samplePeriodic2D(float x, float y, long long periodX, long long periodY) const {
+        if (!validCoordinate(x) || !validCoordinate(y) || periodX < 1 || periodY < 1) return std::nullopt;
+        const float fx = std::floor(x), fy = std::floor(y);
+        auto wrap = [](float cell, long long period) {
+            const long long i = static_cast<long long>(cell) % period;
+            return i < 0 ? i + period : i;
+        };
+        const long long i = wrap(fx, periodX), j = wrap(fy, periodY);
+        auto index = [](long long v) { return static_cast<int>(v & 255); };
+        return blend(index(i), index((i + 1) % periodX), index(j), index((j + 1) % periodY), x - fx, y - fy);
     }
     std::optional<float> sample3D(float x, float y, float z) const {
         if (!validCoordinate(x) || !validCoordinate(y) || !validCoordinate(z)) return std::nullopt;

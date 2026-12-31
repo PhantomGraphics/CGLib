@@ -72,3 +72,18 @@ TEST(DomainWarp, ChannelSeedContractIsPinned) {
     EXPECT_FLOAT_EQ(result->y,p.y+*PerlinNoise(144025891u).sample3D(p.x,p.y,p.z));
     EXPECT_FLOAT_EQ(result->z,p.z+*PerlinNoise(322543647u).sample3D(p.x,p.y,p.z));
 }
+
+TEST(PerlinNoise, PeriodicSamplesRepeat) {
+    const PerlinNoise noise(42);
+    for (const int period : {1,7,300}) {
+        for (const float x : {0.25f,3.5f,6.75f}) {
+            const auto base=noise.samplePeriodic2D(x,x*0.5f,period,period);
+            ASSERT_TRUE(base);
+            EXPECT_FLOAT_EQ(*base,*noise.samplePeriodic2D(x+period,x*0.5f,period,period));
+            EXPECT_FLOAT_EQ(*base,*noise.samplePeriodic2D(x,x*0.5f-period,period,period));
+        }
+    }
+    // Inside one period (and below the table size) it is the ordinary noise.
+    EXPECT_FLOAT_EQ(*noise.sample2D(2.25f,3.5f),*noise.samplePeriodic2D(2.25f,3.5f,8,8));
+    EXPECT_FALSE(noise.samplePeriodic2D(1,1,0,4));
+}

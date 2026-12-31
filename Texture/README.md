@@ -43,7 +43,10 @@ the renderer's equirectangular environment sampling.
 
 Perlin's optional `mapping` selects plane (0), cylindrical U repeat (1),
 or sphere (2). Both 3D mappings remain continuous across the longitude seam at
-each octave, including when lacunarity is fractional.
+each octave, including when lacunarity is fractional. Tile (3, recipe/evaluator
+version 10) is planar noise whose lattice repeats every `scale` cells (times the
+octave frequency), so the image joins itself left to right and top to bottom. With
+a fractal mode, `lacunarity` must be a whole number.
 
 ## Paint (recipe/evaluator version 2)
 

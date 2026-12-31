@@ -295,6 +295,55 @@ TEST(TexturePanorama, StarFieldAddsRoundStarsAndAGlowingBand) {
     EXPECT_FALSE(validate(recipe,d));
 }
 
+TEST(Texture, TiledPerlinJoinsItsEdgesInBothDirections) {
+    auto recipe=example();
+    recipe.formatVersion=recipe.evaluatorVersion=10;
+    recipe.resolution=recipe.height=512;
+    auto& node=recipe.nodes[0];
+    node.type=NodeType::Perlin;
+    node.scale=5; node.seed=57;
+    node.first={0,0,0,1}; node.second={1,1,1,1};
+    node.noise.octaves=3;
+    // The largest step between neighbouring pixels inside the image, and across the two seams.
+    auto steps=[](const Image& image,float& inside,float& seam) {
+        inside=seam=0;
+        const size_t w=image.width;
+        auto at=[&](size_t x,size_t y) { return image.pixels[y*w+x][0]; };
+        for (size_t y=0;y<w;++y) for (size_t x=0;x+1<w;++x)
+            inside=std::max({inside,std::abs(at(x,y)-at(x+1,y)),std::abs(at(y,x)-at(y,x+1))});
+        for (size_t i=0;i<w;++i) seam=std::max({seam,std::abs(at(0,i)-at(w-1,i)),std::abs(at(i,0)-at(i,w-1))});
+    };
+    std::string d;
+    for (unsigned mode : {1u,2u,4u}) {
+        node.noise.mode=mode;
+        Image tiled, plane;
+        node.mapping=NoiseMapping::Tile;
+        ASSERT_TRUE(evaluate(recipe,tiled,d)) << d;
+        node.mapping=NoiseMapping::Plane;
+        ASSERT_TRUE(evaluate(recipe,plane,d)) << d;
+        float inside=0, seam=0;
+        steps(tiled,inside,seam);
+        EXPECT_GT(inside,0.f);
+        EXPECT_LE(seam,inside*1.5f) << "mode " << mode;
+        steps(plane,inside,seam);
+        EXPECT_GT(seam,inside*3) << "mode " << mode;
+    }
+    node.mapping=NoiseMapping::Tile; node.noise.mode=1;
+    std::string text;
+    ASSERT_TRUE(serialize(recipe,text,d)) << d;
+    Recipe loaded;
+    ASSERT_TRUE(deserialize(text,loaded,d)) << d;
+    EXPECT_TRUE(std::any_of(loaded.nodes.begin(),loaded.nodes.end(),[](const Node& n){return n.mapping==NoiseMapping::Tile;}));
+    node.noise.lacunarity=2.5f;
+    EXPECT_FALSE(validate(recipe,d));
+    EXPECT_NE(d.find("lacunarity"),std::string::npos) << d;
+    node.noise.lacunarity=3;
+    EXPECT_TRUE(validate(recipe,d)) << d;
+    recipe.formatVersion=recipe.evaluatorVersion=9;
+    EXPECT_FALSE(validate(recipe,d));
+    EXPECT_NE(d.find("version 10"),std::string::npos) << d;
+}
+
 TEST(TexturePanorama, PerlinMappingsAreContinuousAcrossLongitude) {
     auto recipe=example();
     recipe.formatVersion=recipe.evaluatorVersion=6;

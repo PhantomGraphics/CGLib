@@ -103,9 +103,9 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 9 || r.evaluatorVersion != r.formatVersion) {
+    if (r.formatVersion < 1 || r.formatVersion > 10 || r.evaluatorVersion != r.formatVersion) {
         d = "Unsupported recipe/evaluator version: format_version=" + std::to_string(r.formatVersion) + ", evaluator_version=" + std::to_string(r.evaluatorVersion)
-            + " (both must be the same number from 1 to 9)";
+            + " (both must be the same number from 1 to 10)";
         return false;
     }
     if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
@@ -132,8 +132,14 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
             (node.angle != 0 && node.type != NodeType::Stripe && node.type != NodeType::Gradient)) return fail(d,"Invalid node angle");
         if (r.formatVersion < 6 && (node.type == NodeType::Sun || (node.type == NodeType::Gradient && node.angle != 0)
             || node.mapping != NoiseMapping::Plane)) return fail(d,"Panorama nodes and settings require recipe version 6");
-        if (node.mapping > NoiseMapping::Sphere || (node.mapping != NoiseMapping::Plane && node.type != NodeType::Perlin))
+        if (node.mapping > NoiseMapping::Tile || (node.mapping != NoiseMapping::Plane && node.type != NodeType::Perlin))
             return fail(d,"Invalid Perlin mapping");
+        if (node.mapping == NoiseMapping::Tile) {
+            if (r.formatVersion < 10) return fail(d,"A tiling Perlin mapping requires recipe version 10");
+            // Every octave must repeat a whole number of times across the image.
+            if (node.noise.mode!=0 && node.noise.lacunarity!=std::floor(node.noise.lacunarity))
+                return fail(d,"A tiling Perlin mapping requires a whole-number lacunarity");
+        }
         if (node.type == NodeType::Sun) {
             const auto& s=node.sun;
             if (!std::isfinite(s.longitude) || std::abs(s.longitude)>3600 || !std::isfinite(s.latitude) || std::abs(s.latitude)>90 ||
@@ -533,6 +539,10 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                 case NodeType::Perlin: {
                     auto value=Math::Noise::evaluateFractal([&](float f) {
                         if (node.mapping==NoiseMapping::Plane) return noises[n]->sample2D(u*node.scale*f,v*node.scale*f);
+                        if (node.mapping==NoiseMapping::Tile) {
+                            const long long period=std::llround(double(node.scale)*f);
+                            return noises[n]->samplePeriodic2D(u*node.scale*f,v*node.scale*f,period,period);
+                        }
                         const auto& xyz=node.mapping==NoiseMapping::Sphere ? sphere : cylinder;
                         return noises[n]->sample3D(xyz[0]*node.scale*f,xyz[1]*node.scale*f,xyz[2]*node.scale*f);
                     },fractalSettings(node.noise));

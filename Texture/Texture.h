@@ -12,7 +12,7 @@ using Color = std::array<float, 4>; // Straight alpha, linear RGB.
 enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia,
     HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe, Sun, Stars,
     Image, Noise3D, Cells3D, Remap, Ramp, Ellipsoid };
-enum class NoiseMapping : unsigned { Plane, WrapU, Sphere };
+enum class NoiseMapping : unsigned { Plane, WrapU, Sphere, Tile };
 struct SunSettings {
     float longitude = 0, latitude = 30, radius = 0.5f, glow = 2, intensity = 20;
     bool operator==(const SunSettings&) const = default;
