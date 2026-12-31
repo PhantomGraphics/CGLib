@@ -148,7 +148,16 @@ namespace Phantom::Gltf
         // filter which entities/matrices to pass in). No-op if primitives_ is empty, !ready_, or
         // modelMatrices is empty. Draws the skybox (if enabled) exactly once, not once per instance
         // -- it is a background, not per-instance geometry.
-        void renderInstances(VkCommandBuffer cmd, uint32_t frameIndex, const std::vector<glm::mat4>& modelMatrices);
+        // With deferBlend the alpha-BLEND primitives are left out: see collectBlendDraws().
+        void renderInstances(VkCommandBuffer cmd, uint32_t frameIndex, const std::vector<glm::mat4>& modelMatrices, bool deferBlend = false);
+
+        // --- Alpha BLEND across renderers ---
+        // BLEND surfaces write no depth, so whatever another renderer draws after them covers them. A host that draws several
+        // renderers into one pass draws each with deferBlend, collects their BLEND primitives here and then draws them all with
+        // renderBlendDraws(), farthest first. auxiliarySlot >= 0 selects a reflection view (renderAuxiliaryInstances()).
+        struct BlendDraw { GltfSceneRenderer* renderer; uint32_t primitive; glm::mat4 model; float distanceSq; };
+        void collectBlendDraws(const std::vector<glm::mat4>& modelMatrices, std::vector<BlendDraw>& draws, int auxiliarySlot = -1);
+        static void renderBlendDraws(VkCommandBuffer cmd, uint32_t frameIndex, std::vector<BlendDraw>& draws, int auxiliarySlot = -1);
 
         // --- GPU instancing: one draw call per primitive for `count` copies ---
         // `buffer` holds tightly packed glm::mat4 (what renderInstances() would push) from `offset`.
@@ -202,7 +211,7 @@ namespace Phantom::Gltf
         bool prepareAuxiliaryView(uint32_t slot, const glm::mat4& view, const glm::mat4& projection,
                                   const glm::vec3& eye, const glm::vec4& clipPlane);
         void refreshAuxiliaryViews();
-        void renderAuxiliaryInstances(VkCommandBuffer, uint32_t slot, const std::vector<glm::mat4>&);
+        void renderAuxiliaryInstances(VkCommandBuffer, uint32_t slot, const std::vector<glm::mat4>&, bool deferBlend = false);
         void clearCameraOverride() { useExternalCamera_ = false; }
 
         // --- Per-instance world transform ---
@@ -705,7 +714,8 @@ namespace Phantom::Gltf
         // has. Does NOT touch the skybox -- callers draw it themselves, once, after their own loop.
         void renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& model,
                                        bool sampledLight = false, GltfMainPipelines* separated = nullptr,
-                                       DrawFilter filter = DrawFilter::All, const InstanceRange* instances = nullptr);
+                                       DrawFilter filter = DrawFilter::All, const InstanceRange* instances = nullptr,
+                                       bool deferBlend = false, int onlyPrimitive = -1);
         std::array<std::shared_ptr<GltfMainPipelines>,4> subsurfacePipelines_;
 
         // Shared body of renderShadowCasters()/renderShadowCasterInstances(): pushes {lightVP,

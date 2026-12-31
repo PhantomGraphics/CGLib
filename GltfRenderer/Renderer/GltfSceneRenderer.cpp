@@ -1,4 +1,5 @@
 ﻿#include "GltfSceneRenderer.h"
+#include <algorithm>
 #include "GltfGpuMaterial.h"
 #include "../Gltf/GltfAnimationEvaluator.h"
 #include "GltfMainPipelines.h"
@@ -1141,14 +1142,14 @@ void GltfSceneRenderer::renderSubsurfaceInstances(VkCommandBuffer cmd,uint32_t f
 }
 
 void GltfSceneRenderer::renderInstances(VkCommandBuffer cmd, uint32_t frameIndex,
-                                         const std::vector<glm::mat4>& modelMatrices) {
+                                         const std::vector<glm::mat4>& modelMatrices, bool deferBlend) {
     if (!ready_ || !visible_ || primitives_.empty() || modelMatrices.empty()) return;
 
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             mainPipelines_->layout(), 0, 1, descriptors_.globalSet(frameIndex), 0, nullptr);
     const DrawFilter filter = refractionPass_ ? DrawFilter::SkipRefractive : DrawFilter::All;
     for (const glm::mat4& model : modelMatrices)
-        renderPrimitivesWithModel(cmd, frameIndex, model, false, nullptr, filter);
+        renderPrimitivesWithModel(cmd, frameIndex, model, false, nullptr, filter, nullptr, deferBlend);
 
     if (useSkybox_ && skybox_ && skybox_->isValid()) skybox_->render(cmd, frameIndex); // once, not per instance
 }
@@ -1189,7 +1190,7 @@ void GltfSceneRenderer::renderSampledLight(VkCommandBuffer cmd, uint32_t frameIn
 
 void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t frameIndex, const glm::mat4& model,
                                                 bool sampledLight, GltfMainPipelines* separated, DrawFilter filter,
-                                                const InstanceRange* instances) {
+                                                const InstanceRange* instances, bool deferBlend, int onlyPrimitive) {
     auto& pipelines=instances?*instancedPipelines_:separated?*separated:(sampledLight?sampledLightPipelines_:*mainPipelines_);
     // Recorded into the command buffer verbatim (unlike GlobalUBO::model, a single host-visible
     // value every draw recorded against this frame's descriptor set reads at *execution* time --
@@ -1260,12 +1261,13 @@ void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t 
     std::vector<PrimitiveEntry*> blendEntries;
     for (auto& entryPtr : primitives_) {
         PrimitiveEntry* entry = entryPtr.get();
+        if (onlyPrimitive >= 0 && entry != primitives_[onlyPrimitive].get()) continue;
         if (nodeFilter_ >= 0 && entry->nodeIndex != nodeFilter_) continue;
         if (filter != DrawFilter::All && (materials_[materialIndexFor(entry)]->isRefractive() != (filter == DrawFilter::OnlyRefractive))) continue;
         int matIdx = materialIndexFor(entry);
         GltfGpuMaterial* mat = materials_[matIdx].get();
         if (hasBlendMaterials_ && mat->isBlend()) {
-            blendEntries.push_back(entry);
+            if (!deferBlend) blendEntries.push_back(entry);
             continue;
         }
         if (Phantom::VKG::VulkanPipeline* ov = separated ? nullptr : overridePipelineFor(matIdx))
@@ -1290,6 +1292,34 @@ void GltfSceneRenderer::renderPrimitivesWithModel(VkCommandBuffer cmd, uint32_t 
             else
                 draw(entry, mat, mainPipelines_->select(true, mat->doubleSided() || displayMode_ == 3 || wireframe_, wireframe_), false);
         }
+    }
+}
+
+void GltfSceneRenderer::collectBlendDraws(const std::vector<glm::mat4>& modelMatrices, std::vector<BlendDraw>& draws, int auxiliarySlot) {
+    if (!ready_ || !visible_ || !hasBlendMaterials_) return;
+    const bool auxiliary = auxiliarySlot >= 0;
+    if (auxiliary && (auxiliarySlot >= static_cast<int>(auxiliaryViews_.size()) || !auxiliaryViews_[auxiliarySlot])) return;
+    const glm::vec3 eye = auxiliary ? auxiliaryViews_[auxiliarySlot]->eye : currentEyePosition();
+    for (const glm::mat4& model : modelMatrices)
+        for (uint32_t i = 0; i < primitives_.size(); ++i) {
+            const PrimitiveEntry& entry = *primitives_[i];
+            const int index = entry.materialIndex >= 0 && entry.materialIndex < static_cast<int>(materials_.size()) ? entry.materialIndex : 0;
+            const GltfGpuMaterial& mat = *materials_[index];
+            if (!mat.isBlend() || (nodeFilter_ >= 0 && entry.nodeIndex != nodeFilter_)) continue;
+            // Solid glass has a pass of its own, and reflections leave it out.
+            if (mat.isRefractive() && (auxiliary || refractionPass_)) continue;
+            const glm::vec3 away = glm::vec3(model * entry.restWorld * glm::vec4(entry.localCenter, 1.f)) - eye;
+            draws.push_back({ this, i, model, glm::dot(away, away) });
+        }
+}
+
+void GltfSceneRenderer::renderBlendDraws(VkCommandBuffer cmd, uint32_t frameIndex, std::vector<BlendDraw>& draws, int auxiliarySlot) {
+    std::stable_sort(draws.begin(), draws.end(), [](const BlendDraw& a, const BlendDraw& b) { return a.distanceSq > b.distanceSq; });
+    for (const BlendDraw& d : draws) {
+        GltfSceneRenderer& r = *d.renderer;
+        const VkDescriptorSet set = auxiliarySlot >= 0 ? r.auxiliaryViews_[auxiliarySlot]->set : *r.descriptors_.globalSet(frameIndex);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r.mainPipelines_->layout(), 0, 1, &set, 0, nullptr);
+        r.renderPrimitivesWithModel(cmd, frameIndex, d.model, false, nullptr, DrawFilter::All, nullptr, false, static_cast<int>(d.primitive));
     }
 }
 
@@ -1387,13 +1417,13 @@ void GltfSceneRenderer::refreshAuxiliaryViews() {
         vkUpdateDescriptorSets(ctx_->getDevice(),0,nullptr,11,copies);
     }
 }
-void GltfSceneRenderer::renderAuxiliaryInstances(VkCommandBuffer cmd,uint32_t slot,const std::vector<glm::mat4>& matrices) {
+void GltfSceneRenderer::renderAuxiliaryInstances(VkCommandBuffer cmd,uint32_t slot,const std::vector<glm::mat4>& matrices,bool deferBlend) {
     if(!ready_ || !visible_ || slot>=auxiliaryViews_.size() || !auxiliaryViews_[slot])return;
     auto set=auxiliaryViews_[slot]->set;
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,mainPipelines_->layout(),0,1,&set,0,nullptr);
     const auto previousEye=extEye_;const bool previousOverride=useExternalCamera_;
     extEye_=auxiliaryViews_[slot]->eye;useExternalCamera_=true;
-    for(const auto& model:matrices)renderPrimitivesWithModel(cmd,0,model,false,nullptr,DrawFilter::SkipRefractive);   // glass needs the glass pass, which has no mirror/water equivalent
+    for(const auto& model:matrices)renderPrimitivesWithModel(cmd,0,model,false,nullptr,DrawFilter::SkipRefractive,nullptr,deferBlend);   // glass needs the glass pass, which has no mirror/water equivalent
     extEye_=previousEye;useExternalCamera_=previousOverride;
 }
 }

@@ -72,6 +72,10 @@ struct PipelineConfig {
     ///        keeps the src-alpha / one-minus-src-alpha behavior every existing caller relies on.
     bool premultipliedAlphaBlend = false;
 
+    /// @brief With the straight src-alpha blend, composites the target's alpha "over" too (ONE / ONE_MINUS_SRC_ALPHA), so that an
+    ///        opaque target stays opaque under a see-through surface. Defaults to false, which writes the source alpha.
+    bool coverageAlpha = false;
+
     /// @brief MSAA sample count.  Must match the sample count of the render pass.
     ///        Defaults to VK_SAMPLE_COUNT_1_BIT (no MSAA).
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;

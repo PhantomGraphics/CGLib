@@ -25,6 +25,7 @@ bool GltfMainPipelines::create(Phantom::VKG::VulkanContext& ctx, VkRenderPass re
             base.cullMode    = s.cullMode;
             base.blendEnable = s.blendEnable;
             base.depthWrite  = s.depthWrite;
+            base.coverageAlpha = s.blendEnable;
             if (!select(blend != 0, dbl != 0).create(ctx, renderPass, base)) {
                 destroy(ctx.getDevice());
                 return false;
@@ -37,7 +38,7 @@ bool GltfMainPipelines::create(Phantom::VKG::VulkanContext& ctx, VkRenderPass re
         for (int blend = 0; blend < 2 && wireReady_; ++blend) {
             for (int dbl = 0; dbl < 2 && wireReady_; ++dbl) {
                 const GltfFixedFunctionState s = gltfFixedFunctionState(blend != 0, dbl != 0, defaultCull);
-                base.cullMode = s.cullMode; base.blendEnable = s.blendEnable; base.depthWrite = s.depthWrite;
+                base.cullMode = s.cullMode; base.blendEnable = s.blendEnable; base.depthWrite = s.depthWrite; base.coverageAlpha = s.blendEnable;
                 wireReady_ = pipelines_[4 + blend * 2 + dbl].create(ctx, renderPass, base);
             }
         }
