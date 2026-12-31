@@ -42,7 +42,7 @@ const std::vector<NodeInfo>& catalog() {
         {NodeType::Stripe,"stripe",0},{NodeType::Sun,"sun",1},{NodeType::Stars,"stars",1},
         {NodeType::Image,"image",0},{NodeType::Noise3D,"noise3d",1},{NodeType::Cells3D,"cells3d",1},
         {NodeType::Remap,"remap",1},{NodeType::Ramp,"ramp",1},{NodeType::Ellipsoid,"ellipsoid",1},
-        {NodeType::Tiles,"tiles",0}};
+        {NodeType::Tiles,"tiles",0},{NodeType::Wood,"wood",0}};
     return items;
 }
 static const NodeInfo* info(NodeType type) {
@@ -104,9 +104,9 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 11 || r.evaluatorVersion != r.formatVersion) {
+    if (r.formatVersion < 1 || r.formatVersion > 12 || r.evaluatorVersion != r.formatVersion) {
         d = "Unsupported recipe/evaluator version: format_version=" + std::to_string(r.formatVersion) + ", evaluator_version=" + std::to_string(r.evaluatorVersion)
-            + " (both must be the same number from 1 to 11)";
+            + " (both must be the same number from 1 to 12)";
         return false;
     }
     if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
@@ -136,8 +136,15 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
             for (size_t k=0;k<3;++k) if (!validHdrChannel(t.gapColor[k])) return fail(d,"Node RGB must be nonnegative linear values below 2^127");
             if (!std::isfinite(t.gapColor[3]) || t.gapColor[3]<0 || t.gapColor[3]>1) return fail(d,"Node alpha must be in [0,1]");
         }
+        if (node.type == NodeType::Wood) {
+            if (r.formatVersion < 12) return fail(d,"Wood requires recipe version 12");
+            const auto& w=node.wood;
+            if (!w.waves || w.waves>256 || !(w.warp>=0 && w.warp<=8) || !(w.sharpness>=1 && w.sharpness<=32) || !(w.fibers>=0 && w.fibers<=1))
+                return fail(d,"Invalid wood waves, warp, sharpness or fibers");
+            if (node.angle != 0 && node.angle != 90) return fail(d,"The wood angle must be 0 or 90");
+        }
         if (!std::isfinite(node.angle) || std::abs(node.angle) > 3600 ||
-            (node.angle != 0 && node.type != NodeType::Stripe && node.type != NodeType::Gradient)) return fail(d,"Invalid node angle");
+            (node.angle != 0 && node.type != NodeType::Stripe && node.type != NodeType::Gradient && node.type != NodeType::Wood)) return fail(d,"Invalid node angle");
         if (r.formatVersion < 6 && (node.type == NodeType::Sun || (node.type == NodeType::Gradient && node.angle != 0)
             || node.mapping != NoiseMapping::Plane)) return fail(d,"Panorama nodes and settings require recipe version 6");
         if (node.mapping > NoiseMapping::Tile || (node.mapping != NoiseMapping::Plane && node.type != NodeType::Perlin))
@@ -473,7 +480,7 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
             if (!rasterStars(r.nodes[n],width,height,generated[n],d,cancel)) return false;
     }
     std::vector<std::optional<Math::Noise::PerlinNoise>> noises(r.nodes.size());
-    for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Perlin || r.nodes[n].type==NodeType::Noise3D) noises[n].emplace(r.nodes[n].seed);
+    for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Perlin || r.nodes[n].type==NodeType::Noise3D || r.nodes[n].type==NodeType::Wood) noises[n].emplace(r.nodes[n].seed);
     std::vector<Source> sources(r.nodes.size());
     for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Image) {
         if (cancel && cancel->load()) return fail(d,"Evaluation cancelled");
@@ -547,6 +554,23 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                     if (std::min(fx,1-fx)*cellWidth<half || std::min(fy,1-fy)*cellHeight<half) { c=t.gapColor; break; }
                     const int64_t wrapped=(int64_t(column)+node.scale)%node.scale;
                     c=((wrapped+int64_t(row))&1) ? node.second:node.first; break;
+                }
+                case NodeType::Wood: {
+                    const auto& w=node.wood;
+                    const bool upright=node.angle==90;
+                    const float along=upright ? v : u, across=upright ? u : v;
+                    const float rings=float(node.scale);
+                    // Every noise period is a whole number, so the pattern joins itself at both pairs of edges.
+                    const unsigned bands=(node.scale+3)/4;
+                    const auto bend=noises[n]->samplePeriodic2D(along*w.waves,across*bands,w.waves,bands);
+                    const auto streak=noises[n]->samplePeriodic2D(along*w.waves*2,across*rings*8,(long long)w.waves*2,(long long)node.scale*8);
+                    if (!bend || !streak) { failed=true; return; }
+                    const float position=across*rings+w.warp*(*bend);
+                    const float phase=position-std::floor(position);
+                    // Late wood darkens gradually; the step back to early wood is one pixel wide so it does not alias.
+                    const float edge=std::min(0.5f,rings/float(upright ? width : height));
+                    const float late=std::pow(phase,w.sharpness)*(1-smoothRamp(1-edge,1,phase));
+                    c=mix(node.first,node.second,std::clamp(late+w.fibers*(*streak),0.0f,1.0f)); break;
                 }
                 case NodeType::Stripe: {
                     // `scale` bands across the image width at angle 0; rotated stripes tile seamlessly only for multiples of 90 degrees.
@@ -710,7 +734,7 @@ static bool appendOnly(const Recipe& a,const Recipe& b) {
     for (size_t i=0;i<a.nodes.size();++i) {
         const auto& x=a.nodes[i]; const auto& y=b.nodes[i];
         if (x.id!=y.id || x.type!=y.type || x.first!=y.first || x.second!=y.second || x.seed!=y.seed || x.scale!=y.scale || x.angle!=y.angle ||
-            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.spatial!=y.spatial || x.tiles!=y.tiles || x.strokes.size()>y.strokes.size()) return false;
+            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.spatial!=y.spatial || x.tiles!=y.tiles || x.wood!=y.wood || x.strokes.size()>y.strokes.size()) return false;
         for (size_t k=0;k<x.strokes.size();++k) if (!sameStroke(x.strokes[k],y.strokes[k])) return false;
     }
     return true;
@@ -804,6 +828,11 @@ bool serialize(const Recipe& r, std::string& result, std::string& d) {
             {"seed",n.seed},{"scale",n.scale},{"position",{n.x,n.y}}};
         if (n.type==NodeType::Stripe) v["angle"]=n.angle;
         if (n.type==NodeType::Gradient && n.angle!=0) v["angle"]=n.angle;
+        if (n.type==NodeType::Wood) {
+            if (n.angle!=0) v["angle"]=n.angle;
+            const auto& s=n.wood;
+            v["wood"]={{"waves",s.waves},{"warp",s.warp},{"sharpness",s.sharpness},{"fibers",s.fibers}};
+        }
         if (n.mapping!=NoiseMapping::Plane) v["mapping"]=static_cast<unsigned>(n.mapping);
         if (n.type==NodeType::Tiles) {
             const auto& s=n.tiles;
@@ -908,6 +937,10 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
                 const auto& s=v.at("tiles");
                 if (s.at("gap_color").size()!=4) return fail(d,"Invalid parameter dimensions");
                 n.tiles={integer(s.at("rows")),s.at("gap").get<float>(),s.at("gap_color").get<Color>(),s.at("shift").get<float>()};
+            }
+            if (n.type==NodeType::Wood) {
+                const auto& s=v.at("wood");
+                n.wood={integer(s.at("waves")),s.at("warp").get<float>(),s.at("sharpness").get<float>(),s.at("fibers").get<float>()};
             }
             if (n.type==NodeType::Sun) {
                 const auto& s=v.at("sun");

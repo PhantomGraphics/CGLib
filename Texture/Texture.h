@@ -11,7 +11,7 @@ namespace Phantom::Texture {
 using Color = std::array<float, 4>; // Straight alpha, linear RGB.
 enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia,
     HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe, Sun, Stars,
-    Image, Noise3D, Cells3D, Remap, Ramp, Ellipsoid, Tiles };
+    Image, Noise3D, Cells3D, Remap, Ramp, Ellipsoid, Tiles, Wood };
 enum class NoiseMapping : unsigned { Plane, WrapU, Sphere, Tile };
 struct SunSettings {
     float longitude = 0, latitude = 30, radius = 0.5f, glow = 2, intensity = 20;
@@ -74,6 +74,15 @@ struct TileSettings {
     float shift = 0;               // How far the odd rows move along U, as a fraction of a tile (0.5 = running bond).
     bool operator==(const TileSettings&) const = default;
 };
+// Growth rings of sawn wood (recipe version 12). `scale` is the number of rings across the grain; the early wood is
+// `first` and the late wood `second`. The grain runs along U (node angle 0) or along V (angle 90). Repeats without seams.
+struct WoodSettings {
+    unsigned waves = 1;            // Bends of the rings along one image length.
+    float warp = 1;                // Largest bend, in ring spacings.
+    float sharpness = 3;           // Higher: narrower late-wood lines.
+    float fibers = 0.2f;           // Strength of the fine streaks along the grain.
+    bool operator==(const WoodSettings&) const = default;
+};
 struct Stroke {
     Color color{1, 0, 0, 1};
     float radius = 0.025f, strength = 1, hardness = 0.8f;
@@ -98,6 +107,7 @@ struct Node {
     EscapeSettings escape;
     SpatialSettings spatial;
     TileSettings tiles;
+    WoodSettings wood;
     float x = 0, y = 0; // Editor placement, not evaluation coordinates.
     std::vector<Stroke> strokes;
 };

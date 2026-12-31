@@ -140,3 +140,11 @@ The `tiles` node (no inputs) paints a grid of tiles with grout. `scale` is the n
 `gap_color` (linear RGBA) and `shift` (0..1: how far the odd rows move along U; 0.5 is a running bond).
 The image repeats without seams; for the two colours to keep alternating across its edges, use even column and row
 counts. With a shift, the row count must be even too.
+
+## Recipe version 12: wood
+
+The `wood` node (no inputs) paints the growth rings of sawn wood. `scale` is the number of rings across the grain,
+`first` the early wood and `second` the late wood. `angle` is 0 (the grain runs along U, the default) or 90 (along V).
+Its `wood` object holds `waves` (1..256: bends of the rings along one image length), `warp` (0..8: the largest bend,
+in ring spacings), `sharpness` (1..32: higher makes the dark lines narrower) and `fibers` (0..1: fine streaks along
+the grain). `seed` picks the pattern. The image repeats without seams.

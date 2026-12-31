@@ -409,6 +409,71 @@ TEST(Texture, TilesPaintACheckerWithGroutAndShiftedRows) {
     EXPECT_NE(d.find("version 11"),std::string::npos) << d;
 }
 
+TEST(Texture, WoodDrawsSeamlessRingsAlongEitherAxis) {
+    auto recipe=example();
+    recipe.formatVersion=recipe.evaluatorVersion=12;
+    recipe.resolution=recipe.height=512;
+    auto& node=recipe.nodes[0];
+    const std::string id=node.id;
+    node.type=NodeType::Wood;
+    node.scale=8;
+    node.seed=7;
+    node.first={1,1,1,1}; node.second={0,0,0,1};
+    std::string d;
+    Image image;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    auto red=[&](unsigned x,unsigned y) { return image.pixels[size_t(y)*512+x][0]; };
+    // The step across an edge is no larger than the steps inside the image.
+    float inside=0, seamU=0, seamV=0;
+    for (unsigned y=0;y<512;++y) for (unsigned x=0;x<512;++x) {
+        if (x+1<512) inside=std::max(inside,std::abs(red(x+1,y)-red(x,y)));
+        if (y+1<512) inside=std::max(inside,std::abs(red(x,y+1)-red(x,y)));
+    }
+    for (unsigned i=0;i<512;++i) {
+        seamU=std::max(seamU,std::abs(red(0,i)-red(511,i)));
+        seamV=std::max(seamV,std::abs(red(i,0)-red(i,511)));
+    }
+    EXPECT_LE(seamU,inside);
+    EXPECT_LE(seamV,inside);
+    // Straight rings: eight dark lines across V, constant along U.
+    node.wood.warp=0; node.wood.fibers=0;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    unsigned lines=0;
+    for (unsigned y=0;y<512;++y) {
+        EXPECT_EQ(red(0,y),red(300,y));
+        if (red(0,y)<0.5f && red(0,(y+511)%512)>=0.5f) ++lines;
+    }
+    EXPECT_EQ(lines,8u);
+    const Image flat=image;
+    node.angle=90;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    for (unsigned i=0;i<512;++i) EXPECT_EQ(red(i,100),flat.pixels[size_t(i)*512+100][0]);
+    node.wood.warp=1; node.wood.fibers=0.2f;
+    std::string text;
+    ASSERT_TRUE(serialize(recipe,text,d)) << d;
+    Recipe loaded;
+    ASSERT_TRUE(deserialize(text,loaded,d)) << d;
+    const auto found=std::find_if(loaded.nodes.begin(),loaded.nodes.end(),[&](const Node& n){return n.id==id;});
+    ASSERT_NE(found,loaded.nodes.end());
+    EXPECT_EQ(found->wood,node.wood);
+    EXPECT_EQ(found->angle,90.0f);
+    PreviewEvaluator preview;
+    ByteImage before, after;
+    ASSERT_TRUE(preview.evaluate(recipe,before,d)) << d;
+    node.wood.sharpness=8;
+    ASSERT_TRUE(preview.evaluate(recipe,after,d)) << d;
+    EXPECT_NE(before.pixels,after.pixels);
+    node.angle=45;
+    EXPECT_FALSE(validate(recipe,d));
+    node.angle=0; node.wood.waves=0;
+    EXPECT_FALSE(validate(recipe,d));
+    node.wood.waves=1; node.scale=1;
+    EXPECT_TRUE(validate(recipe,d)) << d;
+    recipe.formatVersion=recipe.evaluatorVersion=11;
+    EXPECT_FALSE(validate(recipe,d));
+    EXPECT_NE(d.find("version 12"),std::string::npos) << d;
+}
+
 TEST(TexturePanorama, PerlinMappingsAreContinuousAcrossLongitude) {
     auto recipe=example();
     recipe.formatVersion=recipe.evaluatorVersion=6;
