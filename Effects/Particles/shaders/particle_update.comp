@@ -81,6 +81,11 @@ void main()
         } else if (shape == 2u) {
             // Box: uniform in [-shapeRadius, shapeRadius]^3.
             offset = (r0 * 2.0 - 1.0) * shapeRadius;
+        } else if (shape == 3u) {
+            // Disc: uniform over a horizontal circle (foam on water, dust on a floor). The square root
+            // keeps the density even; r0.y is independent of the angle's r0.x.
+            float r = shapeRadius * sqrt(r0.y);
+            offset = vec3(r * cos(theta), 0.0, r * sin(theta));
         }
         float speed = sim.speedParams.x + (r0.z * 2.0 - 1.0) * sim.speedParams.y;
         if (sim.directionCos.w > -1.0) {

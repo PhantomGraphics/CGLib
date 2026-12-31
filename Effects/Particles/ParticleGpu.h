@@ -19,7 +19,7 @@ struct ParticleGpu {
 
 static_assert(sizeof(ParticleGpu) == 64, "ParticleGpu layout changed -- update the GLSL Particle struct accordingly");
 
-enum class ParticleEmitterShape : uint32_t { Point = 0, Sphere = 1, Box = 2 };
+enum class ParticleEmitterShape : uint32_t { Point = 0, Sphere = 1, Box = 2, Disc = 3 };
 
 // CPU-side emitter configuration. Mirrors internal design notes Phase B.
 struct EmitterParams {
