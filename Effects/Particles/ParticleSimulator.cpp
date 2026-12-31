@@ -44,7 +44,7 @@ bool ParticleSimulator::create(const Phantom::VKG::VulkanContext& ctx, const Pha
 
     simUBO_.resize(framesInFlight_);
     for (auto& ubo : simUBO_)
-        if (!ubo.createMapped(ctx, sizeof(SimUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) { destroy(device);return false; }
+        if (!ubo.createMapped(ctx, sizeof(SimUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT)) { destroy(device);return false; }
 
     for (uint32_t f = 0; f < framesInFlight_; ++f) {
         VkDescriptorBufferInfo particleInfo{ pool_.getBuffer(), 0, VK_WHOLE_SIZE };
@@ -114,15 +114,21 @@ void ParticleSimulator::recordUpdate(VkCommandBuffer cmd, uint32_t frameIndex, f
             ubo.directionCos = glm::vec4(glm::normalize(scaled), std::cos(glm::radians(p.spreadAngleDegrees)));
         }
     }
-    simUBO_[frameIndex].write(&ubo, sizeof(ubo));
-
     const uint32_t groups = (maxParticles + 255u) / 256u;
 
     VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     before.srcAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
     before.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,nullptr,0,nullptr);
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
+    // Written by the command buffer rather than through the mapping, so that each update
+    // recorded with the same frameIndex keeps its own parameters.
+    vkCmdUpdateBuffer(cmd, simUBO_[frameIndex].get(), 0, sizeof(ubo), &ubo);
+    VkMemoryBarrier params{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    params.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    params.dstAccessMask=VK_ACCESS_UNIFORM_READ_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        0,1,&params,0,nullptr,0,nullptr);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.getPipeline());
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.getLayout(),
                             0, 1, &descSets_[frameIndex], 0, nullptr);

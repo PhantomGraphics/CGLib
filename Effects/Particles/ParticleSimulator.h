@@ -43,6 +43,7 @@ public:
     // Records the compute dispatch + SSBO-write -> vertex-read barrier into the caller's
     // per-frame command buffer. Must be called before the render pass that draws the
     // particles (e.g. from onUpdate(), before onRender() begins its render pass).
+    // May be called any number of times with the same frameIndex in one command buffer.
     void recordUpdate(VkCommandBuffer cmd, uint32_t frameIndex, float dt);
 
     VkBuffer getParticleBuffer() const { return pool_.getBuffer(); }
