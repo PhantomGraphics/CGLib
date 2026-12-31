@@ -131,3 +131,12 @@ Their settings are stored in an object named after the type.
 
 `image.path` is relative to the recipe's directory, uses forward slashes and may not contain `..`.
 `load()` sets `Recipe::baseDirectory`, which is not part of the document.
+
+## Recipe version 11: tiles
+
+The `tiles` node (no inputs) paints a grid of tiles with grout. `scale` is the number of columns. The tiles take
+`first` and `second` in a checker (set them equal for one colour). Its `tiles` object holds `rows` (0: the same as
+`scale`), `gap` (grout width as a fraction of the tile width, 0..0.9, the same thickness in both directions),
+`gap_color` (linear RGBA) and `shift` (0..1: how far the odd rows move along U; 0.5 is a running bond).
+The image repeats without seams; for the two colours to keep alternating across its edges, use even column and row
+counts. With a shift, the row count must be even too.

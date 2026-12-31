@@ -41,7 +41,8 @@ const std::vector<NodeInfo>& catalog() {
         {NodeType::RoughnessOutput,"roughness_output",1},{NodeType::MetallicOutput,"metallic_output",1},
         {NodeType::Stripe,"stripe",0},{NodeType::Sun,"sun",1},{NodeType::Stars,"stars",1},
         {NodeType::Image,"image",0},{NodeType::Noise3D,"noise3d",1},{NodeType::Cells3D,"cells3d",1},
-        {NodeType::Remap,"remap",1},{NodeType::Ramp,"ramp",1},{NodeType::Ellipsoid,"ellipsoid",1}};
+        {NodeType::Remap,"remap",1},{NodeType::Ramp,"ramp",1},{NodeType::Ellipsoid,"ellipsoid",1},
+        {NodeType::Tiles,"tiles",0}};
     return items;
 }
 static const NodeInfo* info(NodeType type) {
@@ -103,9 +104,9 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 10 || r.evaluatorVersion != r.formatVersion) {
+    if (r.formatVersion < 1 || r.formatVersion > 11 || r.evaluatorVersion != r.formatVersion) {
         d = "Unsupported recipe/evaluator version: format_version=" + std::to_string(r.formatVersion) + ", evaluator_version=" + std::to_string(r.evaluatorVersion)
-            + " (both must be the same number from 1 to 10)";
+            + " (both must be the same number from 1 to 11)";
         return false;
     }
     if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
@@ -128,6 +129,13 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
         if (node.type == NodeType::Paint && r.formatVersion < 2) return fail(d,"Paint requires recipe version 2");
         if (scalarOutput(node.type) && r.formatVersion < 4) return fail(d,"Scalar output nodes require recipe version 4");
         if (node.type == NodeType::Stripe && r.formatVersion < 5) return fail(d,"Stripe requires recipe version 5");
+        if (node.type == NodeType::Tiles) {
+            if (r.formatVersion < 11) return fail(d,"Tiles requires recipe version 11");
+            const auto& t=node.tiles;
+            if (t.rows>4096 || !(t.gap>=0 && t.gap<=0.9f) || !(t.shift>=0 && t.shift<=1)) return fail(d,"Invalid tile rows, gap or shift");
+            for (size_t k=0;k<3;++k) if (!validHdrChannel(t.gapColor[k])) return fail(d,"Node RGB must be nonnegative linear values below 2^127");
+            if (!std::isfinite(t.gapColor[3]) || t.gapColor[3]<0 || t.gapColor[3]>1) return fail(d,"Node alpha must be in [0,1]");
+        }
         if (!std::isfinite(node.angle) || std::abs(node.angle) > 3600 ||
             (node.angle != 0 && node.type != NodeType::Stripe && node.type != NodeType::Gradient)) return fail(d,"Invalid node angle");
         if (r.formatVersion < 6 && (node.type == NodeType::Sun || (node.type == NodeType::Gradient && node.angle != 0)
@@ -526,6 +534,20 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                     c=mix(node.first,node.second,t); break;
                 }
                 case NodeType::Checker: c=((uint64_t(x)*node.scale/width+uint64_t(y)*node.scale/height)&1) ? node.second:node.first; break;
+                case NodeType::Tiles: {
+                    const auto& t=node.tiles;
+                    const unsigned rows=t.rows ? t.rows : node.scale;
+                    const float down=v*float(rows), row=std::floor(down);
+                    const float across=u*float(node.scale)-((int64_t(row)&1) ? t.shift : 0.f);
+                    const float column=std::floor(across);
+                    // Distances to the nearest border in pixels; the grout is centred on the border.
+                    const float cellWidth=float(width)/float(node.scale), cellHeight=float(height)/float(rows);
+                    const float fx=across-column, fy=down-row;
+                    const float half=t.gap*cellWidth*0.5f;
+                    if (std::min(fx,1-fx)*cellWidth<half || std::min(fy,1-fy)*cellHeight<half) { c=t.gapColor; break; }
+                    const int64_t wrapped=(int64_t(column)+node.scale)%node.scale;
+                    c=((wrapped+int64_t(row))&1) ? node.second:node.first; break;
+                }
                 case NodeType::Stripe: {
                     // `scale` bands across the image width at angle 0; rotated stripes tile seamlessly only for multiples of 90 degrees.
                     const float radians=node.angle*3.14159265358979f/180.0f;
@@ -688,7 +710,7 @@ static bool appendOnly(const Recipe& a,const Recipe& b) {
     for (size_t i=0;i<a.nodes.size();++i) {
         const auto& x=a.nodes[i]; const auto& y=b.nodes[i];
         if (x.id!=y.id || x.type!=y.type || x.first!=y.first || x.second!=y.second || x.seed!=y.seed || x.scale!=y.scale || x.angle!=y.angle ||
-            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.spatial!=y.spatial || x.strokes.size()>y.strokes.size()) return false;
+            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.spatial!=y.spatial || x.tiles!=y.tiles || x.strokes.size()>y.strokes.size()) return false;
         for (size_t k=0;k<x.strokes.size();++k) if (!sameStroke(x.strokes[k],y.strokes[k])) return false;
     }
     return true;
@@ -783,6 +805,10 @@ bool serialize(const Recipe& r, std::string& result, std::string& d) {
         if (n.type==NodeType::Stripe) v["angle"]=n.angle;
         if (n.type==NodeType::Gradient && n.angle!=0) v["angle"]=n.angle;
         if (n.mapping!=NoiseMapping::Plane) v["mapping"]=static_cast<unsigned>(n.mapping);
+        if (n.type==NodeType::Tiles) {
+            const auto& s=n.tiles;
+            v["tiles"]={{"rows",s.rows},{"gap",s.gap},{"gap_color",s.gapColor},{"shift",s.shift}};
+        }
         if (n.type==NodeType::Sun) {
             const auto& s=n.sun;
             v["sun"]={{"longitude",s.longitude},{"latitude",s.latitude},{"radius",s.radius},{"glow",s.glow},{"intensity",s.intensity}};
@@ -878,6 +904,11 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
             n.x=v.at("position").at(0).get<float>(); n.y=v.at("position").at(1).get<float>();
             n.angle=v.value("angle",0.0f);
             if (v.contains("mapping")) n.mapping=static_cast<NoiseMapping>(integer(v.at("mapping")));
+            if (n.type==NodeType::Tiles) {
+                const auto& s=v.at("tiles");
+                if (s.at("gap_color").size()!=4) return fail(d,"Invalid parameter dimensions");
+                n.tiles={integer(s.at("rows")),s.at("gap").get<float>(),s.at("gap_color").get<Color>(),s.at("shift").get<float>()};
+            }
             if (n.type==NodeType::Sun) {
                 const auto& s=v.at("sun");
                 n.sun={s.at("longitude").get<float>(),s.at("latitude").get<float>(),s.at("radius").get<float>(),

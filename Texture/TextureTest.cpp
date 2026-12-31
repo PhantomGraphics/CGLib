@@ -344,6 +344,71 @@ TEST(Texture, TiledPerlinJoinsItsEdgesInBothDirections) {
     EXPECT_NE(d.find("version 10"),std::string::npos) << d;
 }
 
+TEST(Texture, TilesPaintACheckerWithGroutAndShiftedRows) {
+    auto recipe=example();
+    recipe.formatVersion=recipe.evaluatorVersion=11;
+    recipe.resolution=recipe.height=512;
+    auto& node=recipe.nodes[0];
+    const std::string id=node.id;
+    node.type=NodeType::Tiles;
+    node.scale=4;
+    node.first={1,0,0,1}; node.second={0,1,0,1};
+    node.tiles.gap=0.125f; node.tiles.gapColor={0,0,1,1};
+    std::string d;
+    Image image;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    auto at=[&](unsigned x,unsigned y) { return image.pixels[size_t(y)*512+x]; };
+    // Cells are 128 px and the grout 16 px, half of it on each side of a border (also across the image edge).
+    EXPECT_EQ(at(64,64),node.first);
+    EXPECT_EQ(at(192,64),node.second);
+    EXPECT_EQ(at(64,192),node.second);
+    EXPECT_EQ(at(192,192),node.first);
+    for (unsigned x : {0u,7u,120u,135u,504u,511u}) EXPECT_EQ(at(x,64),node.tiles.gapColor) << x;
+    for (unsigned y : {0u,7u,120u,135u,504u,511u}) EXPECT_EQ(at(64,y),node.tiles.gapColor) << y;
+    EXPECT_EQ(at(8,64),node.first);
+    EXPECT_EQ(at(119,64),node.first);
+    // Running bond: the odd rows move half a tile along U, and the tiles still wrap around the image edge.
+    node.tiles.shift=0.5f;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    EXPECT_EQ(at(64,64),node.first);
+    EXPECT_EQ(at(64,192),node.tiles.gapColor);
+    EXPECT_EQ(at(128,192),node.second);
+    EXPECT_EQ(at(0,192),at(511,192));
+    EXPECT_EQ(at(0,192),node.first);
+    // Rows of their own, with the same grout thickness in both directions.
+    node.tiles.shift=0; node.tiles.rows=8;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    EXPECT_EQ(at(64,32),node.first);
+    EXPECT_EQ(at(64,96),node.second);
+    EXPECT_EQ(at(64,7),node.tiles.gapColor);
+    EXPECT_EQ(at(64,8),node.first);
+    std::string text;
+    ASSERT_TRUE(serialize(recipe,text,d)) << d;
+    Recipe loaded;
+    ASSERT_TRUE(deserialize(text,loaded,d)) << d;
+    const auto found=std::find_if(loaded.nodes.begin(),loaded.nodes.end(),[&](const Node& n){return n.id==id;});
+    ASSERT_NE(found,loaded.nodes.end());
+    EXPECT_EQ(found->tiles,node.tiles);
+    // A settings change is seen by the preview cache.
+    PreviewEvaluator preview;
+    ByteImage before, after;
+    ASSERT_TRUE(preview.evaluate(recipe,before,d)) << d;
+    node.tiles.gap=0.25f;
+    ASSERT_TRUE(preview.evaluate(recipe,after,d)) << d;
+    EXPECT_NE(before.pixels,after.pixels);
+    node.tiles.gap=0.95f;
+    EXPECT_FALSE(validate(recipe,d));
+    node.tiles.gap=0; node.tiles.shift=1.5f;
+    EXPECT_FALSE(validate(recipe,d));
+    node.tiles.shift=0; node.tiles.rows=5000;
+    EXPECT_FALSE(validate(recipe,d));
+    node.tiles.rows=0;
+    EXPECT_TRUE(validate(recipe,d)) << d;
+    recipe.formatVersion=recipe.evaluatorVersion=10;
+    EXPECT_FALSE(validate(recipe,d));
+    EXPECT_NE(d.find("version 11"),std::string::npos) << d;
+}
+
 TEST(TexturePanorama, PerlinMappingsAreContinuousAcrossLongitude) {
     auto recipe=example();
     recipe.formatVersion=recipe.evaluatorVersion=6;

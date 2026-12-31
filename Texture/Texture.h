@@ -11,7 +11,7 @@ namespace Phantom::Texture {
 using Color = std::array<float, 4>; // Straight alpha, linear RGB.
 enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia,
     HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe, Sun, Stars,
-    Image, Noise3D, Cells3D, Remap, Ramp, Ellipsoid };
+    Image, Noise3D, Cells3D, Remap, Ramp, Ellipsoid, Tiles };
 enum class NoiseMapping : unsigned { Plane, WrapU, Sphere, Tile };
 struct SunSettings {
     float longitude = 0, latitude = 30, radius = 0.5f, glow = 2, intensity = 20;
@@ -65,6 +65,15 @@ struct SpatialSettings {
     bool mirrorZ = false;          // ellipsoid: also at -center.z (both sides of a symmetric body).
     bool operator==(const SpatialSettings&) const = default;
 };
+// A grid of tiles with grout between them (recipe version 11). `scale` is the number of columns; the tiles take
+// `first` and `second` in a checker. Even row and column counts (and even rows with a shift) repeat without seams.
+struct TileSettings {
+    unsigned rows = 0;             // 0: as many rows as columns.
+    float gap = 0.05f;             // Grout width as a fraction of the tile width, the same in both directions.
+    Color gapColor{0.05f, 0.05f, 0.05f, 1};
+    float shift = 0;               // How far the odd rows move along U, as a fraction of a tile (0.5 = running bond).
+    bool operator==(const TileSettings&) const = default;
+};
 struct Stroke {
     Color color{1, 0, 0, 1};
     float radius = 0.025f, strength = 1, hardness = 0.8f;
@@ -88,6 +97,7 @@ struct Node {
     NoiseSettings noise;
     EscapeSettings escape;
     SpatialSettings spatial;
+    TileSettings tiles;
     float x = 0, y = 0; // Editor placement, not evaluation coordinates.
     std::vector<Stroke> strokes;
 };
