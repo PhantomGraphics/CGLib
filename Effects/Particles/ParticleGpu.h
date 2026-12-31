@@ -33,6 +33,8 @@ struct EmitterParams {
     glm::vec3 endColor      = { 0.1f, 0.1f, 0.1f };
     glm::vec3 gravity       = { 0.f, -9.8f, 0.f };
     float     drag          = 0.1f;
+    float     initialOpacity = 1.f;  // alpha at spawn
+    float     endOpacity     = 1.f;  // alpha at death
 
     ParticleEmitterShape shape       = ParticleEmitterShape::Point;
     float                shapeRadius = 0.1f;

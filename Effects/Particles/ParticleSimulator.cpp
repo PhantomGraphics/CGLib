@@ -99,8 +99,8 @@ void ParticleSimulator::recordUpdate(VkCommandBuffer cmd, uint32_t frameIndex, f
     SimUBO ubo{};
     ubo.originDt    = glm::vec4(p.origin, dt);
     ubo.gravityDrag = glm::vec4(p.gravity, p.drag);
-    ubo.initialColor = glm::vec4(p.initialColor, 1.f);
-    ubo.endColor      = glm::vec4(p.endColor, 1.f);
+    ubo.initialColor = glm::vec4(p.initialColor, p.initialOpacity);
+    ubo.endColor      = glm::vec4(p.endColor, p.endOpacity);
     ubo.speedParams   = glm::vec4(p.speed, p.speedVariance, p.lifeTime, p.size);
     ubo.counts        = glm::uvec4(maxParticles, batch.start, batch.count, batch.seed);
     ubo.shapeParams   = glm::vec4(p.shapeRadius, static_cast<float>(static_cast<uint32_t>(p.shape)), 0.f, 0.f);

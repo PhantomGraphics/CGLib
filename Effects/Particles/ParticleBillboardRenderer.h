@@ -32,6 +32,10 @@ public:
 
     void setShaders(Shaders s) { shaders_ = std::move(s); }
 
+    // false (default): particles add light. true: they cover what is behind them by their
+    // alpha (premultiplied "over", not sorted by depth). Takes effect at onInit().
+    void setAlphaBlend(bool v) { alphaBlend_ = v; }
+
     // particleBuffer/maxParticles come from ParticleSimulator::getParticleBuffer()/getMaxParticles();
     // the simulator must already be created.
     bool onInit(const Phantom::VKG::VulkanContext& ctx, VkRenderPass renderPass, uint32_t framesInFlight,
@@ -62,6 +66,7 @@ private:
     CameraUBO cameraData_{};
     uint32_t  maxParticles_   = 0;
     uint32_t  framesInFlight_ = 0;
+    bool      alphaBlend_     = false;
 };
 
 } // namespace Phantom::Effects::Particles

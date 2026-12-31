@@ -73,7 +73,8 @@ bool ParticleBillboardRenderer::onInit(const Phantom::VKG::VulkanContext& ctx, V
     cfg.depthTest           = true;
     cfg.depthWrite          = false; // particles never occlude each other/opaque geometry by depth write
     cfg.blendEnable         = true;
-    cfg.additiveBlend       = true;
+    cfg.additiveBlend           = !alphaBlend_;
+    cfg.premultipliedAlphaBlend = alphaBlend_;   // the fragment shader outputs (rgb * a, a)
     if (!pipeline_.create(ctx, renderPass, cfg)) { onCleanup(ctx.getDevice()); return false; }
     return true;
 }
