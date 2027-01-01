@@ -310,7 +310,9 @@ bool GltfFileReader::read(const std::filesystem::path& filename)
 		const cgltf_image& cimg = data->images[ii];
 		GLTFImage img;
 		img.name     = cimg.name      ? cimg.name      : "";
+		// cgltf hands over JSON strings as written: a data: URI's '+' may be "\u002B".
 		img.uri      = cimg.uri       ? cimg.uri       : "";
+		if (!img.uri.empty()) img.uri.resize(cgltf_decode_string(img.uri.data()));
 		img.mimeType = cimg.mime_type ? cimg.mime_type : "";
 		// Extract GLB-embedded image data from buffer view
 		if (cimg.buffer_view && cimg.buffer_view->buffer &&
