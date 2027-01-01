@@ -474,6 +474,40 @@ TEST(Texture, WoodDrawsSeamlessRingsAlongEitherAxis) {
     EXPECT_NE(d.find("version 12"),std::string::npos) << d;
 }
 
+TEST(Texture, StencilColoursByTheCoverageOfItsMask) {
+    Recipe recipe;
+    recipe.formatVersion=recipe.evaluatorVersion=13;
+    recipe.resolution=recipe.height=512;
+    Node paint; paint.id="mask"; paint.type=NodeType::Paint;
+    Stroke dab; dab.color={1,1,1,1}; dab.radius=0.1f; dab.strength=0.5f; dab.hardness=1; dab.samples={{0.5f,0.5f}};
+    paint.strokes={dab};
+    Node stencil; stencil.id="two"; stencil.type=NodeType::Stencil; stencil.first={1,0,0,1}; stencil.second={0,0,1,1};
+    Node base; base.id="base"; base.type=NodeType::BaseColor;
+    recipe.nodes={paint,stencil,base};
+    recipe.connections={{"mask","two",0},{"two","base",0}};
+    recipe.output="base";
+    std::string d;
+    Image image;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    const Color outside=image.pixels[0], inside=image.pixels[size_t(256)*512+256];
+    EXPECT_EQ(outside,(Color{1,0,0,1}));
+    EXPECT_NEAR(inside[0],0.5f,1e-5f);
+    EXPECT_NEAR(inside[2],0.5f,1e-5f);
+    EXPECT_EQ(inside[3],1.0f);
+    // An opaque pattern is read by its red channel.
+    recipe.nodes[0]=Node{}; recipe.nodes[0].id="mask"; recipe.nodes[0].first={0.25f,0,0,1};
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    EXPECT_NEAR(image.pixels[0][0],0.75f,1e-5f);
+    EXPECT_NEAR(image.pixels[0][2],0.25f,1e-5f);
+    std::string text;
+    ASSERT_TRUE(serialize(recipe,text,d)) << d;
+    Recipe loaded;
+    ASSERT_TRUE(deserialize(text,loaded,d)) << d;
+    recipe.formatVersion=recipe.evaluatorVersion=12;
+    EXPECT_FALSE(validate(recipe,d));
+    EXPECT_NE(d.find("version 13"),std::string::npos) << d;
+}
+
 TEST(TexturePanorama, PerlinMappingsAreContinuousAcrossLongitude) {
     auto recipe=example();
     recipe.formatVersion=recipe.evaluatorVersion=6;

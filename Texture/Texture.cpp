@@ -42,7 +42,7 @@ const std::vector<NodeInfo>& catalog() {
         {NodeType::Stripe,"stripe",0},{NodeType::Sun,"sun",1},{NodeType::Stars,"stars",1},
         {NodeType::Image,"image",0},{NodeType::Noise3D,"noise3d",1},{NodeType::Cells3D,"cells3d",1},
         {NodeType::Remap,"remap",1},{NodeType::Ramp,"ramp",1},{NodeType::Ellipsoid,"ellipsoid",1},
-        {NodeType::Tiles,"tiles",0},{NodeType::Wood,"wood",0}};
+        {NodeType::Tiles,"tiles",0},{NodeType::Wood,"wood",0},{NodeType::Stencil,"stencil",1}};
     return items;
 }
 static const NodeInfo* info(NodeType type) {
@@ -104,9 +104,9 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 12 || r.evaluatorVersion != r.formatVersion) {
+    if (r.formatVersion < 1 || r.formatVersion > 13 || r.evaluatorVersion != r.formatVersion) {
         d = "Unsupported recipe/evaluator version: format_version=" + std::to_string(r.formatVersion) + ", evaluator_version=" + std::to_string(r.evaluatorVersion)
-            + " (both must be the same number from 1 to 12)";
+            + " (both must be the same number from 1 to 13)";
         return false;
     }
     if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
@@ -136,6 +136,7 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
             for (size_t k=0;k<3;++k) if (!validHdrChannel(t.gapColor[k])) return fail(d,"Node RGB must be nonnegative linear values below 2^127");
             if (!std::isfinite(t.gapColor[3]) || t.gapColor[3]<0 || t.gapColor[3]>1) return fail(d,"Node alpha must be in [0,1]");
         }
+        if (node.type == NodeType::Stencil && r.formatVersion < 13) return fail(d,"Stencil requires recipe version 13");
         if (node.type == NodeType::Wood) {
             if (r.formatVersion < 12) return fail(d,"Wood requires recipe version 12");
             const auto& w=node.wood;
@@ -617,6 +618,8 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                     if (resultAlpha>0) for (size_t k=0;k<3;++k) c[k]=(over[k]*alpha+base[k]*base[3]*(1-alpha))/resultAlpha;
                     break;
                 }
+                // The coverage of a paint node is in its alpha (its colour is not darkened), that of an opaque pattern in its red.
+                case NodeType::Stencil: c=mix(node.first,node.second,std::clamp(values[in[0]][0]*values[in[0]][3],0.0f,1.0f)); break;
                 case NodeType::BaseColor: c=values[in[0]]; break;
                 case NodeType::HeightOutput: case NodeType::OcclusionOutput:
                 case NodeType::RoughnessOutput: case NodeType::MetallicOutput:

@@ -148,3 +148,9 @@ The `wood` node (no inputs) paints the growth rings of sawn wood. `scale` is the
 Its `wood` object holds `waves` (1..256: bends of the rings along one image length), `warp` (0..8: the largest bend,
 in ring spacings), `sharpness` (1..32: higher makes the dark lines narrower) and `fibers` (0..1: fine streaks along
 the grain). `seed` picks the pattern. The image repeats without seams.
+
+## Recipe version 13: stencil
+
+The `stencil` node (one input, a mask) returns `first` where the mask is empty, `second` where it is full and a
+linear mix between them. The amount is the mask's red times its alpha, clamped to 0..1: a paint node (whose stroke
+strength is in alpha) and an opaque grayscale pattern both work.
