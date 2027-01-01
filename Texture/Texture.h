@@ -11,7 +11,7 @@ namespace Phantom::Texture {
 using Color = std::array<float, 4>; // Straight alpha, linear RGB.
 enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia,
     HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe, Sun, Stars,
-    Image, Noise3D, Cells3D, Remap, Ramp, Ellipsoid, Tiles, Wood, Stencil };
+    Image, Noise3D, Cells3D, Remap, Ramp, Ellipsoid, Tiles, Wood, Stencil, Text };
 enum class NoiseMapping : unsigned { Plane, WrapU, Sphere, Tile };
 struct SunSettings {
     float longitude = 0, latitude = 30, radius = 0.5f, glow = 2, intensity = 20;
@@ -83,6 +83,16 @@ struct WoodSettings {
     float fibers = 0.2f;           // Strength of the fine streaks along the grain.
     bool operator==(const WoodSettings&) const = default;
 };
+// A line or block of text (recipe version 14). The background is `first` and the letters are `second`.
+struct TextSettings {
+    std::string text = "Text";     // UTF-8; '\n' starts a new line.
+    std::string font;              // File name of an installed font; empty picks a default with Japanese glyphs.
+    float size = 0.1f;             // Height of one line as a fraction of the image height.
+    std::array<float, 2> center{0.5f, 0.5f}; // The block is centred vertically here; `align` anchors it horizontally.
+    unsigned align = 1;            // 0: lines start at center U, 1: centred on it, 2: end at it.
+    float lineSpacing = 1.2f;      // Distance between lines in line heights.
+    bool operator==(const TextSettings&) const = default;
+};
 struct Stroke {
     Color color{1, 0, 0, 1};
     float radius = 0.025f, strength = 1, hardness = 0.8f;
@@ -108,6 +118,7 @@ struct Node {
     SpatialSettings spatial;
     TileSettings tiles;
     WoodSettings wood;
+    TextSettings text;
     float x = 0, y = 0; // Editor placement, not evaluation coordinates.
     std::vector<Stroke> strokes;
 };

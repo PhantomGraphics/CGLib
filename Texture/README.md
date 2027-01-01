@@ -154,3 +154,15 @@ the grain). `seed` picks the pattern. The image repeats without seams.
 The `stencil` node (one input, a mask) returns `first` where the mask is empty, `second` where it is full and a
 linear mix between them. The amount is the mask's red times its alpha, clamped to 0..1: a paint node (whose stroke
 strength is in alpha) and an opaque grayscale pattern both work.
+
+## Recipe version 14: text
+
+The `text` node (no inputs) draws text: `first` is the background and `second` the letters. Its `text` object holds
+`text` (UTF-8, at most 2048 bytes, `\n` starts a new line), `font`, `size` (0.005..1: line height as a fraction of the
+image height), `center` (u, v), `align` (0 left, 1 center, 2 right: how lines sit on center u) and `line_spacing`
+(0.5..4). Lines are not wrapped, and text outside the image is clipped.
+
+`font` is the file name of an installed font (`.ttf`, `.ttc` or `.otf`, no folders); the first face of a collection is
+used. An empty name picks Meiryo, Yu Gothic, MS Gothic, Arial, Noto Sans CJK or DejaVu Sans, whichever is found first.
+Font files beside a recipe are deliberately not read, because `stb_truetype` is not safe on untrusted files. The recipe
+stores no glyphs, so its pixels depend on the fonts of the machine. A missing font or glyph is an evaluation error.

@@ -781,3 +781,28 @@ TEST(TextureSpatial, RefusesEscapingPathsOldVersionsAndMissingImages) {
     EXPECT_TRUE(validate(r,d)); EXPECT_FALSE(evaluate(r,image,d)); EXPECT_NE(d.find("missing.png"),std::string::npos);
     r.formatVersion=r.evaluatorVersion=7; EXPECT_FALSE(validate(r,d));
 }
+
+TEST(TextureText, DrawsLettersOverTheBackgroundAndRoundTrips) {
+    Node text; text.id="label"; text.type=NodeType::Text; text.first={0,0,0,0}; text.second={1,0,0,1};
+    text.text={"AB\nA","",0.25f,{0.5f,0.5f},1,1.2f};
+    Node out; out.id="base"; out.type=NodeType::BaseColor;
+    Recipe r; r.resolution=512; r.nodes={text,out}; r.connections={{"label","base",0}}; r.output="base";
+    std::string d; Image image;
+    EXPECT_FALSE(validate(r,d)); EXPECT_NE(d.find("version 14"),std::string::npos)<<d;
+    r.formatVersion=r.evaluatorVersion=14;
+    ASSERT_TRUE(evaluate(r,image,d))<<d;
+    EXPECT_EQ(image.pixels[0][3],0.0f);
+    size_t solid=0, edge=0;
+    for (const auto& c:image.pixels) {
+        if (c[3]==1) ++solid; else if (c[3]>0) ++edge;
+        if (c[3]>0) { EXPECT_NEAR(c[0],1.0f,1e-5f); EXPECT_NEAR(c[1],0.0f,1e-5f); } // no dark fringe
+    }
+    EXPECT_GT(solid,100u); EXPECT_GT(edge,10u);
+    std::string json,again; Recipe loaded;
+    ASSERT_TRUE(serialize(r,json,d))<<d; ASSERT_TRUE(deserialize(json,loaded,d))<<d; ASSERT_TRUE(serialize(loaded,again,d))<<d;
+    EXPECT_EQ(json,again); EXPECT_EQ(loaded.nodes[1].text,r.nodes[0].text);
+    for (const char* font : {"../a.ttf","C:/a.ttf","a\\b.ttf","a.txt"}) { r.nodes[0].text.font=font; EXPECT_FALSE(validate(r,d))<<font; }
+    r.nodes[0].text.font="no-such-font.ttf";
+    EXPECT_TRUE(validate(r,d)); EXPECT_FALSE(evaluate(r,image,d)); EXPECT_NE(d.find("no-such-font.ttf"),std::string::npos);
+    r.nodes[0].text.font=""; r.nodes[0].text.text="\xff"; EXPECT_FALSE(validate(r,d));
+}

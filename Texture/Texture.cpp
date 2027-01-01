@@ -1,4 +1,5 @@
 #include "Texture.h"
+#include "TextRaster.h"
 #include "../Math/Noise/PerlinNoise.h"
 #include "../Math/Fractal/EscapeTime.h"
 #include <algorithm>
@@ -42,7 +43,8 @@ const std::vector<NodeInfo>& catalog() {
         {NodeType::Stripe,"stripe",0},{NodeType::Sun,"sun",1},{NodeType::Stars,"stars",1},
         {NodeType::Image,"image",0},{NodeType::Noise3D,"noise3d",1},{NodeType::Cells3D,"cells3d",1},
         {NodeType::Remap,"remap",1},{NodeType::Ramp,"ramp",1},{NodeType::Ellipsoid,"ellipsoid",1},
-        {NodeType::Tiles,"tiles",0},{NodeType::Wood,"wood",0},{NodeType::Stencil,"stencil",1}};
+        {NodeType::Tiles,"tiles",0},{NodeType::Wood,"wood",0},{NodeType::Stencil,"stencil",1},
+        {NodeType::Text,"text",0}};
     return items;
 }
 static const NodeInfo* info(NodeType type) {
@@ -104,9 +106,9 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 13 || r.evaluatorVersion != r.formatVersion) {
+    if (r.formatVersion < 1 || r.formatVersion > 14 || r.evaluatorVersion != r.formatVersion) {
         d = "Unsupported recipe/evaluator version: format_version=" + std::to_string(r.formatVersion) + ", evaluator_version=" + std::to_string(r.evaluatorVersion)
-            + " (both must be the same number from 1 to 13)";
+            + " (both must be the same number from 1 to 14)";
         return false;
     }
     if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
@@ -137,6 +139,10 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
             if (!std::isfinite(t.gapColor[3]) || t.gapColor[3]<0 || t.gapColor[3]>1) return fail(d,"Node alpha must be in [0,1]");
         }
         if (node.type == NodeType::Stencil && r.formatVersion < 13) return fail(d,"Stencil requires recipe version 13");
+        if (node.type == NodeType::Text) {
+            if (r.formatVersion < 14) return fail(d,"Text requires recipe version 14");
+            if (const char* problem=textProblem(node.text)) return fail(d,problem);
+        }
         if (node.type == NodeType::Wood) {
             if (r.formatVersion < 12) return fail(d,"Wood requires recipe version 12");
             const auto& w=node.wood;
@@ -479,6 +485,8 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
             if (!rasterPaint(r.nodes[n],width,height,generated[n],d,cancel)) return false;
         for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Stars)
             if (!rasterStars(r.nodes[n],width,height,generated[n],d,cancel)) return false;
+        for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Text)
+            if (!rasterText(r.nodes[n],width,height,generated[n],d,cancel)) return false;
     }
     std::vector<std::optional<Math::Noise::PerlinNoise>> noises(r.nodes.size());
     for (size_t n=0;n<r.nodes.size();++n) if (r.nodes[n].type==NodeType::Perlin || r.nodes[n].type==NodeType::Noise3D || r.nodes[n].type==NodeType::Wood) noises[n].emplace(r.nodes[n].seed);
@@ -625,6 +633,14 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                 case NodeType::RoughnessOutput: case NodeType::MetallicOutput:
                     c={values[in[0]][0],values[in[0]][0],values[in[0]][0],1}; break;
                 case NodeType::Paint: c=paint[n].pixels[size_t(y)*width+x]; break;
+                case NodeType::Text: {
+                    // Premultiplied, so that letters over a transparent background keep their colour at the edges.
+                    const float t=paint[n].pixels[size_t(y)*width+x][0];
+                    const float a=node.first[3]*(1-t)+node.second[3]*t;
+                    c=mix(node.first,node.second,t);
+                    if (a>0) for (size_t k=0;k<3;++k) c[k]=(node.first[k]*node.first[3]*(1-t)+node.second[k]*node.second[3]*t)/a;
+                    c[3]=a; break;
+                }
                 case NodeType::Stars: {
                     const auto& light=paint[n].pixels[size_t(y)*width+x];
                     c=values[in[0]];
@@ -737,7 +753,7 @@ static bool appendOnly(const Recipe& a,const Recipe& b) {
     for (size_t i=0;i<a.nodes.size();++i) {
         const auto& x=a.nodes[i]; const auto& y=b.nodes[i];
         if (x.id!=y.id || x.type!=y.type || x.first!=y.first || x.second!=y.second || x.seed!=y.seed || x.scale!=y.scale || x.angle!=y.angle ||
-            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.spatial!=y.spatial || x.tiles!=y.tiles || x.wood!=y.wood || x.strokes.size()>y.strokes.size()) return false;
+            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.spatial!=y.spatial || x.tiles!=y.tiles || x.wood!=y.wood || x.text!=y.text || x.strokes.size()>y.strokes.size()) return false;
         for (size_t k=0;k<x.strokes.size();++k) if (!sameStroke(x.strokes[k],y.strokes[k])) return false;
     }
     return true;
@@ -835,6 +851,10 @@ bool serialize(const Recipe& r, std::string& result, std::string& d) {
             if (n.angle!=0) v["angle"]=n.angle;
             const auto& s=n.wood;
             v["wood"]={{"waves",s.waves},{"warp",s.warp},{"sharpness",s.sharpness},{"fibers",s.fibers}};
+        }
+        if (n.type==NodeType::Text) {
+            const auto& s=n.text;
+            v["text"]={{"text",s.text},{"font",s.font},{"size",s.size},{"center",s.center},{"align",s.align},{"line_spacing",s.lineSpacing}};
         }
         if (n.mapping!=NoiseMapping::Plane) v["mapping"]=static_cast<unsigned>(n.mapping);
         if (n.type==NodeType::Tiles) {
@@ -940,6 +960,12 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
                 const auto& s=v.at("tiles");
                 if (s.at("gap_color").size()!=4) return fail(d,"Invalid parameter dimensions");
                 n.tiles={integer(s.at("rows")),s.at("gap").get<float>(),s.at("gap_color").get<Color>(),s.at("shift").get<float>()};
+            }
+            if (n.type==NodeType::Text) {
+                const auto& s=v.at("text");
+                if (s.at("center").size()!=2) return fail(d,"Invalid parameter dimensions");
+                n.text={s.at("text").get<std::string>(),s.at("font").get<std::string>(),s.at("size").get<float>(),
+                    s.at("center").get<std::array<float,2>>(),integer(s.at("align")),s.at("line_spacing").get<float>()};
             }
             if (n.type==NodeType::Wood) {
                 const auto& s=v.at("wood");
