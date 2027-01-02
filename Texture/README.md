@@ -166,3 +166,18 @@ image height), `center` (u, v), `align` (0 left, 1 center, 2 right: how lines si
 used. An empty name picks Meiryo, Yu Gothic, MS Gothic, Arial, Noto Sans CJK or DejaVu Sans, whichever is found first.
 Font files beside a recipe are deliberately not read, because `stb_truetype` is not safe on untrusted files. The recipe
 stores no glyphs, so its pixels depend on the fonts of the machine. A missing font or glyph is an evaluation error.
+
+## Recipe version 15: dots and streaks
+
+The `dots` node (no inputs) paints a lattice of round dots such as rivets: `first` between them, `second` on them.
+`scale` is the number of columns and each dot sits in the middle of its cell. Its `dots` object holds `rows` (0: the
+same as `scale`; 1 gives a single row), `radius` (fraction of the cell width, above 0 up to 1), `softness` (0..1),
+`shift` (0..1: how far the odd rows move along U) and `offset` (u, v: moves the lattice, -1..1). The image repeats
+without seams; with a shift, use an even row count.
+
+The `streaks` node (no inputs) paints streaks running down (towards growing V), such as drips of dirt: `first` is the
+clean surface and `second` the dirt. `scale` is the number of streaks (1..512), one starting in each of that many
+columns. Its `streaks` object holds `length` (longest streak as a fraction of the image height; each takes 50..100 %),
+`width` (at the start, fraction of the image width, at most two columns), `taper` (0..1: width lost at the tip) and
+`start`, `spread` (streaks start at V in [start, start + spread], wrapping). `seed` picks the pattern. Where dirt
+appears can be restricted with a `blend` mask. The image repeats without seams.

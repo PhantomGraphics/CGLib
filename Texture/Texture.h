@@ -11,7 +11,7 @@ namespace Phantom::Texture {
 using Color = std::array<float, 4>; // Straight alpha, linear RGB.
 enum class NodeType { Solid, Noise, Gradient, Checker, Blend, BaseColor, Paint, Perlin, Mandelbrot, Julia,
     HeightOutput, OcclusionOutput, RoughnessOutput, MetallicOutput, Stripe, Sun, Stars,
-    Image, Noise3D, Cells3D, Remap, Ramp, Ellipsoid, Tiles, Wood, Stencil, Text };
+    Image, Noise3D, Cells3D, Remap, Ramp, Ellipsoid, Tiles, Wood, Stencil, Text, Dots, Streaks };
 enum class NoiseMapping : unsigned { Plane, WrapU, Sphere, Tile };
 struct SunSettings {
     float longitude = 0, latitude = 30, radius = 0.5f, glow = 2, intensity = 20;
@@ -93,6 +93,26 @@ struct TextSettings {
     float lineSpacing = 1.2f;      // Distance between lines in line heights.
     bool operator==(const TextSettings&) const = default;
 };
+// A lattice of round dots such as rivets (recipe version 15): `first` between them, `second` on them. `scale` is the number
+// of columns and each dot sits in the middle of its cell. Repeats without seams (with a shift, use an even row count).
+struct DotSettings {
+    unsigned rows = 0;             // 0: as many rows as columns. 1 gives a single row, placed with offset.
+    float radius = 0.25f;          // Fraction of the cell width.
+    float softness = 0;            // 0: a one-pixel edge, 1: fades from the centre.
+    float shift = 0;               // How far the odd rows move along U, as a fraction of a cell.
+    std::array<float, 2> offset{0, 0}; // Moves the lattice, as a fraction of the image.
+    bool operator==(const DotSettings&) const = default;
+};
+// Streaks running down from random points, such as drips of dirt (recipe version 15): `first` is the clean surface and
+// `second` the dirt. `scale` is the number of streaks; one starts in each of that many columns. Repeats without seams.
+struct StreakSettings {
+    float length = 0.4f;           // Longest streak as a fraction of the image height; each takes 50..100 % of it.
+    float width = 0.02f;           // Width at the start as a fraction of the image width; at most 2 columns.
+    float taper = 0.7f;            // How much of the width is lost at the tip.
+    float start = 0;               // Streaks start at V in [start, start + spread], wrapping.
+    float spread = 1;
+    bool operator==(const StreakSettings&) const = default;
+};
 struct Stroke {
     Color color{1, 0, 0, 1};
     float radius = 0.025f, strength = 1, hardness = 0.8f;
@@ -119,6 +139,8 @@ struct Node {
     TileSettings tiles;
     WoodSettings wood;
     TextSettings text;
+    DotSettings dots;
+    StreakSettings streaks;
     float x = 0, y = 0; // Editor placement, not evaluation coordinates.
     std::vector<Stroke> strokes;
 };

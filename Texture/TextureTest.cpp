@@ -806,3 +806,61 @@ TEST(TextureText, DrawsLettersOverTheBackgroundAndRoundTrips) {
     EXPECT_TRUE(validate(r,d)); EXPECT_FALSE(evaluate(r,image,d)); EXPECT_NE(d.find("no-such-font.ttf"),std::string::npos);
     r.nodes[0].text.font=""; r.nodes[0].text.text="\xff"; EXPECT_FALSE(validate(r,d));
 }
+
+TEST(Texture, DotsAndStreaksRepeatWithoutSeams) {
+    auto recipe=example();
+    recipe.formatVersion=recipe.evaluatorVersion=15;
+    recipe.resolution=recipe.height=256;
+    auto& node=recipe.nodes[0];
+    std::string d;
+    Image image;
+    auto red=[&](unsigned x,unsigned y) { return image.pixels[size_t(y)*256+x][0]; };
+    node.first={0,0,0,1}; node.second={1,1,1,1};
+    node.type=NodeType::Dots;
+    node.scale=8;
+    node.dots.rows=1;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    // One row of eight dots across the middle.
+    unsigned dots=0;
+    for (unsigned x=0;x<256;++x) if (red(x,128)>0.5f && red((x+255)%256,128)<=0.5f) ++dots;
+    EXPECT_EQ(dots,8u);
+    for (unsigned x=0;x<256;++x) EXPECT_EQ(red(x,0),0.0f);
+    // An offset of one whole image is the same picture.
+    const Image base=image;
+    node.dots.offset={1,0};
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    for (size_t i=0;i<base.pixels.size();++i) ASSERT_NEAR(image.pixels[i][0],base.pixels[i][0],1.0e-3f);
+
+    node.type=NodeType::Streaks;
+    node.scale=12;
+    node.seed=3;
+    node.streaks.width=0.03f;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    float inside=0, seamU=0, seamV=0;
+    for (unsigned y=0;y<256;++y) for (unsigned x=0;x<256;++x) {
+        if (x+1<256) inside=std::max(inside,std::abs(red(x+1,y)-red(x,y)));
+        if (y+1<256) inside=std::max(inside,std::abs(red(x,y+1)-red(x,y)));
+    }
+    for (unsigned i=0;i<256;++i) {
+        seamU=std::max(seamU,std::abs(red(0,i)-red(255,i)));
+        seamV=std::max(seamV,std::abs(red(i,0)-red(i,255)));
+    }
+    EXPECT_GT(inside,0.3f);
+    EXPECT_LE(seamU,inside);
+    EXPECT_LE(seamV,inside);
+    // Streaks run down: starting them all at V=0.25 leaves everything above clean.
+    node.streaks.start=0.25f; node.streaks.spread=0; node.streaks.length=0.5f;
+    ASSERT_TRUE(evaluate(recipe,image,d)) << d;
+    for (unsigned y=0;y<63;++y) for (unsigned x=0;x<256;++x) ASSERT_EQ(red(x,y),0.0f);
+
+    std::string json;
+    ASSERT_TRUE(serialize(recipe,json,d)) << d;
+    Recipe loaded;
+    ASSERT_TRUE(deserialize(json,loaded,d)) << d;
+    std::string again;
+    ASSERT_TRUE(serialize(loaded,again,d)) << d;
+    EXPECT_EQ(json,again);
+    recipe.formatVersion=recipe.evaluatorVersion=14;
+    EXPECT_FALSE(validate(recipe,d));
+    EXPECT_NE(d.find("version 15"),std::string::npos) << d;
+}

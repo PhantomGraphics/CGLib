@@ -44,7 +44,7 @@ const std::vector<NodeInfo>& catalog() {
         {NodeType::Image,"image",0},{NodeType::Noise3D,"noise3d",1},{NodeType::Cells3D,"cells3d",1},
         {NodeType::Remap,"remap",1},{NodeType::Ramp,"ramp",1},{NodeType::Ellipsoid,"ellipsoid",1},
         {NodeType::Tiles,"tiles",0},{NodeType::Wood,"wood",0},{NodeType::Stencil,"stencil",1},
-        {NodeType::Text,"text",0}};
+        {NodeType::Text,"text",0},{NodeType::Dots,"dots",0},{NodeType::Streaks,"streaks",0}};
     return items;
 }
 static const NodeInfo* info(NodeType type) {
@@ -106,9 +106,9 @@ struct Graph {
     std::vector<size_t> order;
 };
 static bool prepare(const Recipe& r, Graph& g, std::string& d) {
-    if (r.formatVersion < 1 || r.formatVersion > 14 || r.evaluatorVersion != r.formatVersion) {
+    if (r.formatVersion < 1 || r.formatVersion > 15 || r.evaluatorVersion != r.formatVersion) {
         d = "Unsupported recipe/evaluator version: format_version=" + std::to_string(r.formatVersion) + ", evaluator_version=" + std::to_string(r.evaluatorVersion)
-            + " (both must be the same number from 1 to 14)";
+            + " (both must be the same number from 1 to 15)";
         return false;
     }
     if (r.formatVersion < 6 && (r.height || (r.resolution != 512 && r.resolution != 1024 && r.resolution != 2048 && r.resolution != 4096)))
@@ -142,6 +142,20 @@ static bool prepare(const Recipe& r, Graph& g, std::string& d) {
         if (node.type == NodeType::Text) {
             if (r.formatVersion < 14) return fail(d,"Text requires recipe version 14");
             if (const char* problem=textProblem(node.text)) return fail(d,problem);
+        }
+        if (node.type == NodeType::Dots) {
+            if (r.formatVersion < 15) return fail(d,"Dots requires recipe version 15");
+            const auto& s=node.dots;
+            if (s.rows>4096 || !(s.radius>0 && s.radius<=1) || !(s.softness>=0 && s.softness<=1) || !(s.shift>=0 && s.shift<=1) ||
+                !(std::abs(s.offset[0])<=1) || !(std::abs(s.offset[1])<=1))
+                return fail(d,"Invalid dot rows, radius, softness, shift or offset");
+        }
+        if (node.type == NodeType::Streaks) {
+            if (r.formatVersion < 15) return fail(d,"Streaks requires recipe version 15");
+            const auto& s=node.streaks;
+            if (node.scale>512 || !(s.length>0 && s.length<=1) || !(s.width>0 && s.width*float(node.scale)<=2) ||
+                !(s.taper>=0 && s.taper<=1) || !(s.start>=0 && s.start<=1) || !(s.spread>=0 && s.spread<=1))
+                return fail(d,"Invalid streak count (1..512), length, width (at most 2 columns), taper, start or spread");
         }
         if (node.type == NodeType::Wood) {
             if (r.formatVersion < 12) return fail(d,"Wood requires recipe version 12");
@@ -564,6 +578,47 @@ static bool evaluateInto(const Recipe& r, Image* image, ByteImage* bytes, bool b
                     const int64_t wrapped=(int64_t(column)+node.scale)%node.scale;
                     c=((wrapped+int64_t(row))&1) ? node.second:node.first; break;
                 }
+                case NodeType::Dots: {
+                    const auto& s=node.dots;
+                    const unsigned rows=s.rows ? s.rows : node.scale;
+                    const float cellWidth=float(width)/float(node.scale), cellHeight=float(height)/float(rows);
+                    const float across=(u-s.offset[0])*float(node.scale), down=(v-s.offset[1])*float(rows);
+                    const int64_t row=int64_t(std::floor(down));
+                    const float radius=s.radius*cellWidth;
+                    // Dots taller than their cell overlap the rows above and below, so those are measured too.
+                    float nearest=std::numeric_limits<float>::max();
+                    const int64_t reach=int64_t(std::min(float(rows),std::ceil(radius/cellHeight)))+1;
+                    for (int64_t k=row-reach;k<=row+reach;++k) {
+                        const float x0=across-((k&1) ? s.shift : 0.f);
+                        const float dx=(x0-std::floor(x0)-0.5f)*cellWidth, dy=(down-float(k)-0.5f)*cellHeight;
+                        nearest=std::min(nearest,dx*dx+dy*dy);
+                    }
+                    const float inner=radius-std::max(0.5f,s.softness*radius);
+                    c=mix(node.first,node.second,1-smoothRamp(inner,radius+0.5f,std::sqrt(nearest))); break;
+                }
+                case NodeType::Streaks: {
+                    const auto& s=node.streaks;
+                    const int64_t count=node.scale;
+                    const int64_t column=int64_t(std::floor(u*float(count)));
+                    float amount=0;
+                    // A streak is at most two columns wide and jitters inside its column.
+                    for (int64_t k=column-2;k<=column+2;++k) {
+                        const uint32_t key=node.seed ^ hash(uint32_t((k%count+count)%count)+0x9e3779b9u);
+                        auto random=[key](uint32_t salt) { return float(hash(key+salt*0x85ebca6bu)>>8)/16777215.0f; };
+                        const float centre=(float(k)+random(1))/float(count);
+                        const float length=s.length*(0.5f+0.5f*random(2));
+                        const float from=s.start+s.spread*random(3);
+                        const float below=(v-from)-std::floor(v-from);
+                        if (below>=length) continue;
+                        const float t=below/length;
+                        const float half=s.width*float(width)*(1-s.taper*t)*0.5f;
+                        const float cover=1-smoothRamp(half-0.5f,half+0.5f,std::abs(u-centre)*float(width));
+                        // The head starts over one pixel, and the streak fades towards its tip.
+                        const float head=std::min(1.0f,below*float(height));
+                        amount=std::max(amount,cover*head*(1-t)*(0.5f+0.5f*random(4)));
+                    }
+                    c=mix(node.first,node.second,amount); break;
+                }
                 case NodeType::Wood: {
                     const auto& w=node.wood;
                     const bool upright=node.angle==90;
@@ -753,7 +808,7 @@ static bool appendOnly(const Recipe& a,const Recipe& b) {
     for (size_t i=0;i<a.nodes.size();++i) {
         const auto& x=a.nodes[i]; const auto& y=b.nodes[i];
         if (x.id!=y.id || x.type!=y.type || x.first!=y.first || x.second!=y.second || x.seed!=y.seed || x.scale!=y.scale || x.angle!=y.angle ||
-            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.spatial!=y.spatial || x.tiles!=y.tiles || x.wood!=y.wood || x.text!=y.text || x.strokes.size()>y.strokes.size()) return false;
+            x.mapping!=y.mapping || x.sun!=y.sun || x.stars!=y.stars || x.noise!=y.noise || x.escape!=y.escape || x.spatial!=y.spatial || x.tiles!=y.tiles || x.wood!=y.wood || x.text!=y.text || x.dots!=y.dots || x.streaks!=y.streaks || x.strokes.size()>y.strokes.size()) return false;
         for (size_t k=0;k<x.strokes.size();++k) if (!sameStroke(x.strokes[k],y.strokes[k])) return false;
     }
     return true;
@@ -861,6 +916,14 @@ bool serialize(const Recipe& r, std::string& result, std::string& d) {
             const auto& s=n.tiles;
             v["tiles"]={{"rows",s.rows},{"gap",s.gap},{"gap_color",s.gapColor},{"shift",s.shift}};
         }
+        if (n.type==NodeType::Dots) {
+            const auto& s=n.dots;
+            v["dots"]={{"rows",s.rows},{"radius",s.radius},{"softness",s.softness},{"shift",s.shift},{"offset",s.offset}};
+        }
+        if (n.type==NodeType::Streaks) {
+            const auto& s=n.streaks;
+            v["streaks"]={{"length",s.length},{"width",s.width},{"taper",s.taper},{"start",s.start},{"spread",s.spread}};
+        }
         if (n.type==NodeType::Sun) {
             const auto& s=n.sun;
             v["sun"]={{"longitude",s.longitude},{"latitude",s.latitude},{"radius",s.radius},{"glow",s.glow},{"intensity",s.intensity}};
@@ -966,6 +1029,17 @@ bool deserialize(const std::string& text, Recipe& destination, std::string& d) {
                 if (s.at("center").size()!=2) return fail(d,"Invalid parameter dimensions");
                 n.text={s.at("text").get<std::string>(),s.at("font").get<std::string>(),s.at("size").get<float>(),
                     s.at("center").get<std::array<float,2>>(),integer(s.at("align")),s.at("line_spacing").get<float>()};
+            }
+            if (n.type==NodeType::Dots) {
+                const auto& s=v.at("dots");
+                if (s.at("offset").size()!=2) return fail(d,"Invalid parameter dimensions");
+                n.dots={integer(s.at("rows")),s.at("radius").get<float>(),s.at("softness").get<float>(),s.at("shift").get<float>(),
+                    s.at("offset").get<std::array<float,2>>()};
+            }
+            if (n.type==NodeType::Streaks) {
+                const auto& s=v.at("streaks");
+                n.streaks={s.at("length").get<float>(),s.at("width").get<float>(),s.at("taper").get<float>(),
+                    s.at("start").get<float>(),s.at("spread").get<float>()};
             }
             if (n.type==NodeType::Wood) {
                 const auto& s=v.at("wood");
