@@ -93,3 +93,19 @@ TEST(ScreenshotCaptureTest, WritePngCreatesDirectoriesAndFile)
 
     fs::remove_all(dir);
 }
+
+TEST(ScreenshotCaptureTest, WritePngTakesAUtf8PathThatIsNotAscii)
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "cglib_screenshot_utf8_test";
+    fs::remove_all(dir);
+    // "strike0_" + two kanji, in a folder named by two more: bytes the Japanese code page cannot read.
+    const fs::path file = dir / u8"\u64ae\u5f71" / u8"strike0_\u4e00\u9583.png";
+    const std::u8string utf8 = file.u8string();
+
+    const std::vector<uint8_t> rgba(4 * 2 * 2, 128);
+    EXPECT_TRUE(writePng(std::string(utf8.begin(), utf8.end()), rgba.data(), 2, 2));
+    EXPECT_TRUE(fs::exists(file));
+
+    fs::remove_all(dir);
+}

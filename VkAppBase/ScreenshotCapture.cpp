@@ -8,6 +8,13 @@
 #include <string_view>
 #include <utility>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace Phantom::VKG {
 
 namespace {
@@ -22,6 +29,26 @@ std::optional<int> parseFrame(std::string_view text)
         return std::nullopt;
     }
     return value;
+}
+
+// A path arrives as UTF-8 (the C# hosts) or, from a viewer's command line on Windows, in the ANSI code page. Building a
+// std::filesystem::path straight from the bytes reads them as ANSI and throws on what it cannot convert, so convert here.
+std::optional<std::filesystem::path> pathFromText(const std::string& text)
+{
+#ifdef _WIN32
+    if (text.empty()) return std::nullopt;
+    const int length = static_cast<int>(text.size());
+    for (const UINT codePage : { UINT{ CP_UTF8 }, UINT{ CP_ACP } }) {
+        const int size = MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
+        if (size <= 0) continue;
+        std::wstring wide(static_cast<size_t>(size), L'\0');
+        MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS, text.data(), length, wide.data(), size);
+        return std::filesystem::path(std::move(wide));
+    }
+    return std::nullopt;
+#else
+    return std::filesystem::path(text);
+#endif
 }
 
 } // namespace
@@ -60,13 +87,15 @@ void swapRedBlue(uint8_t* rgba, size_t pixelCount)
 bool writePng(const std::string& path, const uint8_t* rgba, uint32_t width, uint32_t height)
 {
     namespace fs = std::filesystem;
-    const fs::path p(path);
-    if (p.has_parent_path()) {
+    const std::optional<fs::path> p = pathFromText(path);
+    if (!p) return false;
+    if (p->has_parent_path()) {
         std::error_code ec;
-        fs::create_directories(p.parent_path(), ec);
+        fs::create_directories(p->parent_path(), ec);
     }
     // stb's PNG encoder needs seconds for a window-sized capture in a Debug build; FastPng takes milliseconds.
-    return Phantom::Graphics::writePngFast(path, rgba, width, height, 4);
+    const std::u8string utf8 = p->u8string();
+    return Phantom::Graphics::writePngFast(std::string(utf8.begin(), utf8.end()), rgba, width, height, 4);
 }
 
 void recordSwapchainCopyToBuffer(VkCommandBuffer cmd, VkImage srcImage, VkBuffer dst,

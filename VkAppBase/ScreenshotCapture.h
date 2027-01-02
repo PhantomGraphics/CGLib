@@ -30,7 +30,8 @@ bool isBgraFormat(VkFormat format);
 // Swaps the R and B bytes of `pixelCount` 4-byte pixels in place.
 void swapRedBlue(uint8_t* rgba, size_t pixelCount);
 
-// Writes tightly packed RGBA8 as PNG, creating parent directories. Returns false on failure.
+// Writes tightly packed RGBA8 as PNG, creating parent directories. The path is UTF-8; on Windows, bytes that are not
+// valid UTF-8 are read in the ANSI code page (a command line). Returns false on failure; never throws on the encoding.
 bool writePng(const std::string& path, const uint8_t* rgba, uint32_t width, uint32_t height);
 
 // Records PRESENT_SRC -> TRANSFER_SRC, copy of the whole image (or one pixel region) into `dst`,
