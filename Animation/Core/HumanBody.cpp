@@ -28,7 +28,12 @@ HumanShape HumanShape::fromArray(const std::array<float, Count>& v)
 
 namespace {
 
-enum Bone : int { Root, Spine, Neck, Head, UpperArmL, LowerArmL, HandL, UpperLegL, LowerLegL, FootL, UpperArmR, LowerArmR, HandR, UpperLegR, LowerLegR, FootR, BoneCount };
+enum Bone : int { Root, Spine, Neck, Head, UpperArmL, LowerArmL, HandL, UpperLegL, LowerLegL, FootL, UpperArmR, LowerArmR, HandR, UpperLegR, LowerLegR, FootR,
+                  FingerL, // Thumb1..2, then Index, Middle, Ring, Little 1..3; the right hand follows
+                  FingerBones = 14, FingerR = FingerL + FingerBones, BoneCount = FingerR + FingerBones };
+
+// The first finger bone of a hand, as an offset from FingerL: thumb, index, middle, ring, little.
+constexpr int FingerStart[5] = { 0, 2, 5, 8, 11 };
 
 constexpr int ArmLayers = 7;                  // cells from the torso side to the wrist
 constexpr int HeadJ0 = 9, HeadJ1 = 17;        // head vertex levels
@@ -46,12 +51,14 @@ struct Vertex {
 struct Mesh {
     std::vector<Vertex> vertices;
     std::vector<std::array<uint32_t, 4>> faces;
+    std::vector<std::array<glm::vec2, 4>> uvs; // per face corner
 };
 
 // Proportions in reference units (a standard body is about 1.7 tall); the finished body is scaled to the requested height.
 struct Layout {
     HumanShape s;
     float fat, muscle;
+    bool fingers = false;
     // torso levels j = 0..7
     std::array<float, 8> torsoY{}, torsoW{}, torsoD{}, torsoZ{};
     float hipJointY, kneeY, ankleY, legX;
@@ -241,6 +248,21 @@ Vertex handVertex(const Layout& L, int d, bool left, int j, int k)
         y = L.armY + u * (d == 7 ? 0.017f : d == 8 ? 0.015f : 0.012f) * grow;
     }
     weigh(out, { { side(HandL, left), 1.f } });
+    if (L.fingers) {
+        const int first = left ? FingerL : FingerR;
+        if (k >= 6) {
+            if (k == 6) weigh(out, { { first, 0.5f }, { first + 1, 0.5f } });
+            else weigh(out, { { first + 1, 1.f } });
+        } else if (k == 5 && (d == 7 || d == 8)) {
+            weigh(out, { { side(HandL, left), 0.5f }, { first, 0.5f } });
+        } else if (d >= 9) {
+            const int bone = first + FingerStart[4 - finger]; // finger counts from the little finger
+            if (d == 9) weigh(out, { { side(HandL, left), 0.5f }, { bone, 0.5f } });
+            else if (d == 10) weigh(out, { { bone, 0.5f }, { bone + 1, 0.5f } });
+            else if (d == 11) weigh(out, { { bone + 1, 0.5f }, { bone + 2, 0.5f } });
+            else weigh(out, { { bone + 2, 1.f } });
+        }
+    }
     out.p = { left ? x : -x, y, z };
     return out;
 }
@@ -346,6 +368,67 @@ std::set<Cell> bodyCells()
     return cells;
 }
 
+// The part of the body a cell belongs to. A part is crossed at most once by a line along any lattice axis, so projecting the
+// faces of one part and one direction along that axis never overlaps.
+int partOf(int i, int j, int k)
+{
+    const bool left = i > 4;
+    const int side = left ? 1 : 0;
+    const int d = i < 0 ? -i : i - 4;                   // cells from the torso side
+    if (j >= HeadJ0) return i < HeadI0 ? 0 : i >= HeadI1 ? 1 : 2; // ears, head
+    if (j >= 7) return 3;                               // neck
+    if (j < 0) return 4 + (i >= 3 ? 1 : 0);             // legs
+    if (i >= 0 && i <= 4) return 6;                     // torso
+    if (d <= ArmLayers) return 7 + side;
+    if (d <= ArmLayers + 2 && k < 5) return 9 + side;   // palm
+    if (d == ArmLayers + 1 && k >= 5) return 11 + side; // thumb
+    return 13 + side + 2 * ((k + 2) / 2);               // fingers
+}
+
+// Lays the charts (part and face direction) out on shelves in 0..1. Only the lattice is used, so the coordinates do not
+// depend on the shape.
+void unwrap(const std::vector<std::array<Cell, 4>>& corners, const std::vector<std::pair<int, int>>& chartOf, Mesh& mesh)
+{
+    struct Chart { glm::vec2 low{ 1.0e9f }, high{ -1.0e9f }, at{ 0.f }; };
+    std::map<std::pair<int, int>, Chart> charts;
+    std::vector<std::array<glm::vec2, 4>> flat(corners.size());
+    for (size_t f = 0; f < corners.size(); ++f) {
+        const auto [part, direction] = chartOf[f];
+        Chart& chart = charts[chartOf[f]];
+        // The face is what is seen most; it gets more texels.
+        const float scale = part == 2 && direction == 4 ? 2.5f : 1.f;
+        for (size_t c = 0; c < 4; ++c) {
+            const auto [i, j, k] = corners[f][c];
+            const float x = static_cast<float>(i), y = static_cast<float>(j), z = static_cast<float>(k);
+            // Counter-clockwise seen from outside stays counter-clockwise in UV (+X, -X, +Y, -Y, +Z, -Z).
+            const glm::vec2 uv[6] = { { -z, y }, { z, y }, { x, -z }, { x, z }, { x, y }, { -x, y } };
+            flat[f][c] = uv[direction] * scale;
+            chart.low = glm::min(chart.low, flat[f][c]);
+            chart.high = glm::max(chart.high, flat[f][c]);
+        }
+    }
+    constexpr float Gap = 0.3f, Width = 60.f;
+    std::vector<Chart*> order;
+    for (auto& [key, chart] : charts) order.push_back(&chart);
+    std::stable_sort(order.begin(), order.end(), [](const Chart* a, const Chart* b) { return a->high.y - a->low.y > b->high.y - b->low.y; });
+    glm::vec2 pen{ Gap };
+    float shelf = 0.f, used = 0.f;
+    for (Chart* chart : order) {
+        const glm::vec2 size = chart->high - chart->low;
+        if (pen.x + size.x + Gap > Width) { pen = { Gap, pen.y + shelf + Gap }; shelf = 0.f; }
+        chart->at = pen;
+        pen.x += size.x + Gap;
+        shelf = std::max(shelf, size.y);
+        used = std::max(used, pen.y + size.y + Gap);
+    }
+    const float unit = 1.f / std::max(Width, used);
+    mesh.uvs.resize(corners.size());
+    for (size_t f = 0; f < corners.size(); ++f) {
+        const Chart& chart = charts[chartOf[f]];
+        for (size_t c = 0; c < 4; ++c) mesh.uvs[f][c] = (flat[f][c] - chart.low + chart.at) * unit;
+    }
+}
+
 Mesh buildCage(const Layout& L)
 {
     const std::set<Cell> cells = bodyCells();
@@ -366,13 +449,23 @@ Mesh buildCage(const Layout& L)
         { { 0, 0, 1 },  { { 0, 0, 1 }, { 1, 0, 1 }, { 1, 1, 1 }, { 0, 1, 1 } } },
         { { 0, 0, -1 }, { { 0, 0, 0 }, { 0, 1, 0 }, { 1, 1, 0 }, { 1, 0, 0 } } },
     };
+    std::vector<std::array<Cell, 4>> corners;
+    std::vector<std::pair<int, int>> chartOf;
     for (const auto& [i, j, k] : cells)
-        for (const Side& s : Sides) {
+        for (int direction = 0; direction < 6; ++direction) {
+            const Side& s = Sides[direction];
             if (cells.contains({ i + s.n[0], j + s.n[1], k + s.n[2] })) continue;
             std::array<uint32_t, 4> face{};
-            for (int c = 0; c < 4; ++c) face[static_cast<size_t>(c)] = vertex(i + s.c[c][0], j + s.c[c][1], k + s.c[c][2]);
+            std::array<Cell, 4> lattice{};
+            for (int c = 0; c < 4; ++c) {
+                lattice[static_cast<size_t>(c)] = { i + s.c[c][0], j + s.c[c][1], k + s.c[c][2] };
+                face[static_cast<size_t>(c)] = vertex(i + s.c[c][0], j + s.c[c][1], k + s.c[c][2]);
+            }
             mesh.faces.push_back(face);
+            corners.push_back(lattice);
+            chartOf.push_back({ partOf(i, j, k), direction });
         }
+    unwrap(corners, chartOf, mesh);
     return mesh;
 }
 
@@ -432,10 +525,14 @@ Mesh subdivide(const Mesh& in)
     for (size_t f = 0; f < faceCount; ++f) out.vertices[vertexCount + edges.size() + f] = facePoints[f];
 
     out.faces.reserve(faceCount * 4);
+    out.uvs.reserve(faceCount * 4);
     const uint32_t edgeBase = static_cast<uint32_t>(vertexCount), faceBase = static_cast<uint32_t>(vertexCount + edges.size());
     for (uint32_t f = 0; f < faceCount; ++f)
-        for (size_t c = 0; c < 4; ++c)
+        for (size_t c = 0; c < 4; ++c) {
             out.faces.push_back({ in.faces[f][c], edgeBase + faceEdges[f][c], faceBase + f, edgeBase + faceEdges[f][(c + 3) % 4] });
+            const auto& uv = in.uvs[f];
+            out.uvs.push_back({ uv[c], 0.5f * (uv[c] + uv[(c + 1) % 4]), 0.25f * (uv[0] + uv[1] + uv[2] + uv[3]), 0.5f * (uv[(c + 3) % 4] + uv[c]) });
+        }
     return out;
 }
 
@@ -445,15 +542,21 @@ float bump(float x, float y, float cx, float cy, float rx, float ry)
     return std::exp(-(dx * dx + dy * dy));
 }
 
+// Where the face features sit, in head radius units from the head centre.
+struct Face {
+    float eyeX, eyeY, eyeR, noseY, mouthY;
+
+    explicit Face(const HumanShape& s)
+        : eyeX(0.38f * (1.f + 0.20f * s.eyeSpacing)), eyeY(0.02f), eyeR(0.17f * (1.f + 0.28f * s.eyeSize)),
+          noseY(-0.30f - 0.07f * s.noseLength), mouthY(-0.53f - 0.03f * s.noseLength) {}
+};
+
 // Eyes, brows, nose, mouth and cheekbones: displacements of the front of the head, in head radius units.
 void faceFeatures(const Layout& L, Mesh& mesh)
 {
     const HumanShape& s = L.s;
-    const float eyeX = 0.38f * (1.f + 0.20f * s.eyeSpacing), eyeY = 0.02f;
-    const float eyeR = 0.17f * (1.f + 0.28f * s.eyeSize);
-    const float noseY = -0.30f - 0.07f * s.noseLength;
+    const auto [eyeX, eyeY, eyeR, noseY, mouthY] = Face(s);
     const float noseW = 0.11f * (1.f + 0.40f * s.noseWidth);
-    const float mouthY = -0.53f - 0.03f * s.noseLength;
     const float mouthW = 0.27f * (1.f + 0.42f * s.mouthWidth);
     const float lip = 1.f + 0.55f * s.lips;
 
@@ -490,6 +593,23 @@ void faceFeatures(const Layout& L, Mesh& mesh)
     }
 }
 
+// The front-most point of the surface at (x, y).
+glm::vec3 frontAt(const Mesh& mesh, float x, float y)
+{
+    float z = -1.0e9f;
+    for (const auto& f : mesh.faces)
+        for (const auto& t : { std::array<size_t, 3>{ 0, 1, 2 }, std::array<size_t, 3>{ 0, 2, 3 } }) {
+            const glm::vec3 a = mesh.vertices[f[t[0]]].p, b = mesh.vertices[f[t[1]]].p, c = mesh.vertices[f[t[2]]].p;
+            const float area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+            if (std::abs(area) < 1.0e-12f) continue;
+            const float u = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / area;
+            const float v = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / area;
+            if (u < -1.0e-4f || v < -1.0e-4f || u + v > 1.f + 1.0e-4f) continue;
+            z = std::max(z, a.z + u * (b.z - a.z) + v * (c.z - a.z));
+        }
+    return { x, y, z };
+}
+
 } // namespace
 
 HumanBody makeHumanBody(const HumanParams& params)
@@ -504,6 +624,7 @@ HumanBody makeHumanBody(const HumanParams& params)
         if (!(std::isfinite(value) && value >= -1.f && value <= 1.f)) return fail("shape values must be between -1 and 1");
 
     Layout L(s);
+    L.fingers = params.fingers;
     Mesh mesh = buildCage(L);
     for (int step = 0; step < params.detail; ++step) mesh = subdivide(mesh);
     faceFeatures(L, mesh);
@@ -540,12 +661,37 @@ HumanBody makeHumanBody(const HumanParams& params)
             specs.push_back({ Names[b], parent, points[b][0], points[b][1], b != 0 && b != 3 });
         }
     }
+    if (params.fingers) {
+        static const char* const Fingers[FingerBones] = { "Thumb1", "Thumb2", "Index1", "Index2", "Index3", "Middle1", "Middle2", "Middle3",
+                                                          "Ring1", "Ring2", "Ring3", "Little1", "Little2", "Little3" };
+        // Positions along the fingers, as in handVertex.
+        static constexpr float Length[4] = { 0.078f, 0.088f, 0.080f, 0.062f };  // index, middle, ring, little
+        static constexpr float FingerZ[4] = { 0.033f, 0.011f, -0.011f, -0.033f };
+        for (const bool left : { true, false }) {
+            const float m = left ? 1.f : -1.f;
+            const int hand = left ? HandL : HandR;
+            const int first = static_cast<int>(specs.size());
+            const auto thumb = [&](int t) { return glm::vec3(m * (L.wristX + 0.038f + 0.026f * static_cast<float>(t)), L.armY, 0.036f + 0.017f * static_cast<float>(t)); };
+            specs.push_back({ Fingers[0], hand, thumb(0), thumb(1), false });
+            specs.push_back({ Fingers[1], first, thumb(1), thumb(2), true });
+            for (int finger = 0; finger < 4; ++finger) {
+                const auto joint = [&](int n) {
+                    const float t = static_cast<float>(n) / 3.f;
+                    return glm::vec3(m * (L.wristX + 0.090f + Length[finger] * t), L.armY, FingerZ[finger] * (1.f + 0.18f * t));
+                };
+                for (int n = 0; n < 3; ++n) {
+                    const int parent = n == 0 ? hand : static_cast<int>(specs.size()) - 1;
+                    specs.push_back({ Fingers[FingerStart[finger + 1] + n], parent, joint(n), joint(n + 1), n != 0 });
+                }
+            }
+        }
+    }
 
     std::array<uint32_t, BoneCount> boneIds{};
     for (size_t b = 0; b < specs.size(); ++b) {
         const Spec& spec = specs[b];
         std::string name = spec.name;
-        if (b >= UpperArmL) name += b < UpperArmR ? ".L" : ".R";
+        if (b >= UpperArmL) name += b < UpperArmR || (b >= FingerL && b < FingerR) ? ".L" : ".R";
         const uint32_t parent = spec.parent < 0 ? 0u : boneIds[static_cast<size_t>(spec.parent)];
         const RigResult added = body.rig.addBone(name, fit(spec.head), fit(spec.tail), 0.f, parent, spec.connected);
         if (!added) { body.status = added; return body; }
@@ -570,7 +716,22 @@ HumanBody makeHumanBody(const HumanParams& params)
             }
         body.weights.push_back(influence);
     }
-    body.faces = std::move(mesh.faces);
+    body.faces = mesh.faces;
+    body.cornerUvs.reserve(mesh.uvs.size() * 4);
+    for (const auto& uv : mesh.uvs) body.cornerUvs.insert(body.cornerUvs.end(), uv.begin(), uv.end());
+
+    const Face face(s);
+    const auto onHead = [&](float x, float y) { return fit(frontAt(mesh, L.headCentre.x + x * L.headRadius.x, L.headCentre.y + y * L.headRadius.y)); };
+    HumanLandmarks& marks = body.landmarks;
+    marks.eyeLeft = onHead(face.eyeX, face.eyeY);
+    marks.eyeRight = onHead(-face.eyeX, face.eyeY);
+    marks.noseTip = onHead(0.f, face.noseY);
+    marks.mouth = onHead(0.f, face.mouthY);
+    marks.chin = onHead(0.f, -0.80f);
+    marks.crown = fit({ 0.f, high, L.headCentre.z });
+    // The size of the eye opening, corner to corner and lid to lid, halved.
+    marks.eyeHalfWidth = face.eyeR * 0.95f * L.headRadius.x * scale;
+    marks.eyeHalfHeight = face.eyeR * 0.34f * L.headRadius.y * scale;
     body.status = body.rig.validate();
     return body;
 }

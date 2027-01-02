@@ -27,6 +27,13 @@ struct HumanParams {
     float      height = 1.7f;   // standing height in rig units, feet at y = 0
     int        detail = 2;      // Catmull-Clark steps over the base cage (1 or 2)
     HumanShape shape;
+    bool       fingers = false; // adds finger bones (2 for the thumb, 3 for the others) and moves the hand weights to them
+};
+
+// Points of the face on the finished surface, in rig units. Left is +X.
+struct HumanLandmarks {
+    glm::vec3 eyeLeft{0.f}, eyeRight{0.f}, noseTip{0.f}, mouth{0.f}, chin{0.f}, crown{0.f};
+    float     eyeHalfWidth = 0.f, eyeHalfHeight = 0.f;
 };
 
 // A closed quad mesh in a T pose facing +Z (left is +X), the bones that fit it and one weight set per vertex.
@@ -37,6 +44,10 @@ struct HumanBody {
     std::vector<std::array<uint32_t, 4>> faces;   // counter-clockwise seen from outside
     AuthoredRig                          rig;     // Root, Spine, Neck, Head and per side arm and leg chains (.L / .R)
     std::vector<VertexInfluence>         weights; // per vertex, up to 4 bones, sum 1
+    // Texture coordinates per face corner (4 per face, in face order), one chart per body part in 0..1 without overlap.
+    // Like the faces they depend only on detail.
+    std::vector<glm::vec2>               cornerUvs;
+    HumanLandmarks                       landmarks;
 };
 
 HumanBody makeHumanBody(const HumanParams& params);

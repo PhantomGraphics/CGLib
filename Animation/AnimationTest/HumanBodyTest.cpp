@@ -157,3 +157,96 @@ TEST(HumanBodyTest, RejectsValuesOutOfRange)
     EXPECT_FALSE(makeHumanBody(p).status);
     EXPECT_FALSE(makeHumanBody(withShape(0, 1.5f)).status);
 }
+
+TEST(HumanBodyTest, UvsLieInTheUnitSquareWithoutOverlap)
+{
+    for (int detail = 1; detail <= 2; ++detail) {
+        HumanParams p;
+        p.detail = detail;
+        const HumanBody b = makeHumanBody(p);
+        ASSERT_EQ(b.cornerUvs.size(), b.faces.size() * 4);
+        // Rasterise every face into a grid of cell centres; a centre may be inside one face only.
+        constexpr int Grid = 512;
+        std::vector<char> used(Grid * Grid, 0);
+        int overlaps = 0;
+        for (size_t f = 0; f < b.faces.size(); ++f) {
+            const glm::vec2* uv = &b.cornerUvs[f * 4];
+            float area = 0.f;
+            for (size_t c = 0; c < 4; ++c) {
+                ASSERT_TRUE(uv[c].x >= 0.f && uv[c].x <= 1.f && uv[c].y >= 0.f && uv[c].y <= 1.f);
+                area += uv[c].x * uv[(c + 1) % 4].y - uv[(c + 1) % 4].x * uv[c].y;
+            }
+            ASSERT_GT(area, 0.f) << "face " << f << " is mirrored or empty";
+            glm::vec2 low = uv[0], high = uv[0];
+            for (int c = 1; c < 4; ++c) { low = glm::min(low, uv[c]); high = glm::max(high, uv[c]); }
+            for (int y = static_cast<int>(low.y * Grid); y <= static_cast<int>(high.y * Grid) && y < Grid; ++y)
+                for (int x = static_cast<int>(low.x * Grid); x <= static_cast<int>(high.x * Grid) && x < Grid; ++x) {
+                    const glm::vec2 q((static_cast<float>(x) + 0.5f) / Grid, (static_cast<float>(y) + 0.5f) / Grid);
+                    bool inside = true;
+                    for (size_t c = 0; c < 4; ++c) {
+                        const glm::vec2 e = uv[(c + 1) % 4] - uv[c], d = q - uv[c];
+                        inside = inside && e.x * d.y - e.y * d.x > 1.0e-7f;
+                    }
+                    if (!inside) continue;
+                    overlaps += used[static_cast<size_t>(y * Grid + x)];
+                    used[static_cast<size_t>(y * Grid + x)] = 1;
+                }
+        }
+        EXPECT_EQ(overlaps, 0);
+        EXPECT_EQ(makeHumanBody(withShape(0, 1.f)).cornerUvs, makeHumanBody(HumanParams{}).cornerUvs);
+    }
+}
+
+TEST(HumanBodyTest, LandmarksAreOnTheFace)
+{
+    const HumanBody b = makeHumanBody(HumanParams{});
+    const HumanLandmarks& m = b.landmarks;
+    EXPECT_NEAR(m.eyeLeft.x, -m.eyeRight.x, 1.0e-4f);
+    EXPECT_NEAR(m.eyeLeft.y, m.eyeRight.y, 1.0e-4f);
+    EXPECT_GT(m.eyeLeft.x, 0.f);
+    EXPECT_GT(m.crown.y, m.eyeLeft.y);
+    EXPECT_GT(m.eyeLeft.y, m.noseTip.y);
+    EXPECT_GT(m.noseTip.y, m.mouth.y);
+    EXPECT_GT(m.mouth.y, m.chin.y);
+    EXPECT_GT(m.eyeHalfWidth, m.eyeHalfHeight);
+    EXPECT_GT(m.eyeHalfHeight, 0.002f);
+    for (const glm::vec3& point : { m.eyeLeft, m.eyeRight, m.noseTip, m.mouth, m.chin }) {
+        float best = 1.0e9f;
+        for (const glm::vec3& v : b.positions) best = std::min(best, glm::length(v - point));
+        EXPECT_LT(best, 0.01f);
+        EXPECT_GT(point.z, 0.05f);
+    }
+}
+
+TEST(HumanBodyTest, FingerBonesTakeTheHandWeightsOfTheirOwnFinger)
+{
+    HumanParams p;
+    p.fingers = true;
+    const HumanBody b = makeHumanBody(p);
+    const HumanBody plain = makeHumanBody(HumanParams{});
+    expectSound(b);
+    EXPECT_EQ(b.rig.size(), 44u);
+    EXPECT_EQ(b.faces, plain.faces);
+    EXPECT_EQ(b.positions, plain.positions);
+    for (const char* name : { "Thumb1.L", "Thumb2.L", "Index1.L", "Middle2.R", "Ring3.L", "Little3.R" })
+        EXPECT_NE(b.rig.findByName(name), nullptr) << name;
+    EXPECT_EQ(b.rig.findByName("Index2.L")->parent, b.rig.findByName("Index1.L")->id);
+    EXPECT_EQ(b.rig.findByName("Index1.L")->parent, b.rig.findByName("Hand.L")->id);
+    EXPECT_GT(b.rig.findByName("Index1.L")->head.z, b.rig.findByName("Little1.L")->head.z);
+
+    // Each finger moves vertices of its own, and the tips of two fingers never share a vertex.
+    const char* fingers[] = { "Thumb", "Index", "Middle", "Ring", "Little" };
+    std::set<size_t> tips;
+    for (const char* finger : fingers) {
+        const std::string tip = std::string(finger) + (std::string(finger) == "Thumb" ? "2.L" : "3.L");
+        const uint32_t id = b.rig.findByName(tip)->id;
+        size_t held = 0;
+        for (size_t v = 0; v < b.weights.size(); ++v)
+            for (int i = 0; i < 4; ++i)
+                if (b.weights[v].boneId[i] == id && b.weights[v].weight[i] > 0.4f) {
+                    EXPECT_TRUE(tips.insert(v).second) << tip;
+                    ++held;
+                }
+        EXPECT_GT(held, 4u) << tip;
+    }
+}
